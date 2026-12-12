@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+:root {
+  --bg-base: #05060c;
+  --bg-surface: #0c0d16;
+  --bg-card: #12141f;
+  --bg-elevated: #191c2b;
+  --stroke-muted: #222536;
+  --stroke-highlight: #31354d;
+  --text-primary: #f4f4f7;
+  --text-secondary: #dfe0e7;
+  --text-tertiary: #8b8d9c;
+  --real-green: #25e58d;
+  --real-red: #ff2b54;
+  --real-blue: #356bf8;
+  --real-yellow: #f6b51e;
+}
+
+@theme inline {
+  --color-background: var(--bg-base);
+  --color-foreground: var(--text-primary);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-mono);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow-x: hidden;
+}
+
+.mono {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-feature-settings: "tnum" on, "lnum" on;
+}
+
+/* Custom subtle scrollbars matching REAL UI */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080911;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #262836;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3c4d;
+}
+
+@keyframes ticker-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: ticker-marquee 28s linear infinite;
+}
+
+.ticker-track:hover {
+  animation-play-state: paused;
+}
+
+@keyframes real-emblem-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes real-ring-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+.real-emblem-spin {
+  animation: real-emblem-spin 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.real-emblem-spin-slow {
+  animation: real-emblem-spin 6s linear infinite;
+}
+
+.real-ring-pulse {
+  animation: real-ring-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes tape-row-flash {
+  0% {
+    background-color: rgba(53, 107, 248, 0.22);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.tape-row-flash {
+  animation: tape-row-flash 1.1s ease-out;
+}
+

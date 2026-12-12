@@ -1,0 +1,745 @@
+import { NextRequest, NextResponse } from "next/server";
+import { KNOWN_MARKETS } from "@/lib/tokens";
+import { getGlobalVolumeLeaderboard } from "@/lib/volumeLeaderboard";
+import { parseNetwork, getNetworkConfig } from "@/lib/network";
+
+async function fetchJson<T = any>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAccount(baseUrl: string, query: string) {
+  const q = query.trim();
+  if (!q) return null;
+
+  // 1. Direct account_id lookup
+  const direct = await fetchJson<{ data?: any }>(`${baseUrl}/accounts/${encodeURIComponent(q)}`);
+  const directObj = direct?.data || direct;
+  if (directObj && typeof directObj === "object" && directObj.id) {
+    return directObj;
+  }
+
+  // 2. Wallet address lookup
+  const byAddr = await fetchJson<{ data?: any[] }>(
+    `${baseUrl}/accounts?f[address]=${encodeURIComponent(q)}`
+  );
+  const addrList = Array.isArray(byAddr) ? byAddr : byAddr?.data || [];
+  if (addrList.length > 0) return addrList[0];
+
+  // 3. Account object ID lookup
+  const byObj = await fetchJson<{ data?: any[] }>(
+    `${baseUrl}/accounts?f[account_object_id]=${encodeURIComponent(q)}`
+  );
+  const objList = Array.isArray(byObj) ? byObj : byObj?.data || [];
+  if (objList.length > 0) return objList[0];
+
+  return null;
+}
+
+export async function GET(request: NextRequest) {
+  const query = (request.nextUrl.searchParams.get("q") || "").trim();
+  const network = parseNetwork(request.nextUrl.searchParams.get("net"));
+  const baseUrl = getNetworkConfig(network).apiBase;
+
+  const [
+    account,
+    marketsRes,
+    tickersRes,
+    assetsRes,
+    insuranceSourcesRes,
+    globalLivePosRes,
+    globalTradesRes,
+    globalLiqsRes,
+    globalAccsRes,
+    volumeLeaderboard,
+  ] = await Promise.all([
+    query ? resolveAccount(baseUrl, query) : Promise.resolve(null),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/markets?p[s]=100`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/markets/tickers?p[s]=100`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/assets`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/insurance-sources`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/positions/live?p[s]=500`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/trades?p[s]=40`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/liquidations?p[s]=30`),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/accounts?p[s]=300`),
+    getGlobalVolumeLeaderboard(network),
+  ]);
+
+  const marketsList = Array.isArray(marketsRes) ? marketsRes : marketsRes?.data || [];
+  const tickersList = Array.isArray(tickersRes) ? tickersRes : tickersRes?.data || [];
+  const assetsList = Array.isArray(assetsRes) ? assetsRes : assetsRes?.data || [];
+  const insuranceSourcesList = Array.isArray(insuranceSourcesRes)
+    ? insuranceSourcesRes
+    : insuranceSourcesRes?.data || [];
+  const globalLivePositions = Array.isArray(globalLivePosRes)
+    ? globalLivePosRes
+    : globalLivePosRes?.data || [];
+  const globalTrades = Array.isArray(globalTradesRes)
+    ? globalTradesRes
+    : globalTradesRes?.data || [];
+  const globalLiquidations = Array.isArray(globalLiqsRes)
+    ? globalLiqsRes
+    : globalLiqsRes?.data || [];
+  const globalAccounts = Array.isArray(globalAccsRes)
+    ? globalAccsRes
+    : globalAccsRes?.data || [];
+
+  const marketMap: Record<
+    string,
+    {
+      id: string;
+      symbol: string;
+      underlying: string;
+      markPrice: number;
+      high24h: number;
+      low24h: number;
+      priceChange24h: number;
+      turnover24h: number;
+      volume24h: number;
+      openInterestValue: number;
+      insuranceAvailable: number;
+      fundingRate: number;
+      nextFundingTimeMs: number;
+      maxLeverage: number;
+      longOiValue: number;
+      shortOiValue: number;
+    }
+  > = {};
+
+  for (const m of marketsList) {
+    const known = KNOWN_MARKETS[m.id];
+    const symbol = m.symbol || known?.symbol || "UNKNOWN";
+    const underlying = m.underlying || known?.underlying || symbol.split("-")[0];
+    marketMap[m.id] = {
+      id: m.id,
+      symbol,
+      underlying,
+      markPrice: parseFloat(m.price || "0") || 0,
+      high24h: 0,
+      low24h: 0,
+      priceChange24h: 0,
+      turnover24h: 0,
+      volume24h: 0,
+      openInterestValue: 0,
+      insuranceAvailable: 0,
+      fundingRate: 0,
+      nextFundingTimeMs: 0,
+      maxLeverage: parseFloat(m.risk_engine?.max_leverage || "20") || 20,
+      longOiValue: 0,
+      shortOiValue: 0,
+    };
+  }
+
+  let exchangeTurnover24h = 0;
+  let exchangeOpenInterest = 0;
+  let exchangeInsurance = 0;
+
+  for (const t of tickersList) {
+    const id = t.market_id;
+    const known = KNOWN_MARKETS[id];
+    const symbol = t.symbol || marketMap[id]?.symbol || known?.symbol || "UNKNOWN";
+    const underlying = marketMap[id]?.underlying || known?.underlying || symbol.split("-")[0];
+    const turnover = parseFloat(t.turnover_24h || "0") || 0;
+    const oiVal = parseFloat(t.open_interest_value || "0") || 0;
+    const insVal = parseFloat(t.insurance_available || "0") || 0;
+
+    exchangeTurnover24h += turnover;
+    exchangeOpenInterest += oiVal;
+    exchangeInsurance += insVal;
+
+    marketMap[id] = {
+      id,
+      symbol,
+      underlying,
+      markPrice:
+        parseFloat(t.mark_price || t.last_traded_price || "0") ||
+        marketMap[id]?.markPrice ||
+        0,
+      high24h: parseFloat(t.high_price_24h || "0") || 0,
+      low24h: parseFloat(t.low_price_24h || "0") || 0,
+      priceChange24h: (parseFloat(t.price_change_24h || "0") || 0) * 100,
+      turnover24h: turnover,
+      volume24h: parseFloat(t.volume_24h || "0") || 0,
+      openInterestValue: oiVal,
+      insuranceAvailable: insVal,
+      fundingRate: (parseFloat(t.perp_next_funding_rate || "0") || 0) * 100,
+      nextFundingTimeMs: Number(t.perp_next_funding_time_ms || 0),
+      maxLeverage: marketMap[id]?.maxLeverage || 20,
+      longOiValue: 0,
+      shortOiValue: 0,
+    };
+  }
+
+  // Identify official Market Makers & Designated Liquidator so Long/Short skew reflects organic trader positioning
+  const systemAccountSet = new Set<string>([
+    "0xfdb52e334f5445643b0778b67e6f3e3a68ab1e179e44c1e0d3b69c7c2d77a7ad",
+    "0xaa1569e10df674de4387e4f884eef752f2bad659a20ddf9e165e7fe7e1dd02d2",
+  ]);
+  for (const m of marketsList) {
+    if (Array.isArray(m.roles?.market_makers)) {
+      for (const mm of m.roles.market_makers) {
+        if (typeof mm === "string") systemAccountSet.add(mm.toLowerCase());
+      }
+    }
+    if (typeof m.roles?.designated_liquidator_account_id === "string") {
+      systemAccountSet.add(m.roles.designated_liquidator_account_id.toLowerCase());
+    }
+  }
+
+  // Compute organic trader Long vs Short Open Interest and Whale Live Positions
+  let totalLongOi = 0;
+  let totalShortOi = 0;
+  let globalLongCount = 0;
+  let globalShortCount = 0;
+
+  const whalePositions = globalLivePositions
+    .map((p) => {
+      const mInfo = marketMap[p.market_id] || KNOWN_MARKETS[p.market_id] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+        markPrice: 0,
+      };
+      const size = parseFloat(p.size || "0") || 0;
+      const markPrice =
+        parseFloat(p.live_values?.mark_price || "0") || mInfo.markPrice || 0;
+      const notional =
+        parseFloat(p.live_values?.notional_value || "0") || size * markPrice;
+      const isLong = p.direction === "Long";
+      const isSystem = systemAccountSet.has(String(p.account_id || "").toLowerCase());
+
+      if (notional > 0 && !isSystem) {
+        if (isLong) {
+          totalLongOi += notional;
+          globalLongCount += 1;
+          if (marketMap[p.market_id]) {
+            marketMap[p.market_id].longOiValue += notional;
+          }
+        } else {
+          totalShortOi += notional;
+          globalShortCount += 1;
+          if (marketMap[p.market_id]) {
+            marketMap[p.market_id].shortOiValue += notional;
+          }
+        }
+      }
+
+      return {
+        accountId: p.account_id,
+        marketId: p.market_id,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        direction: p.direction,
+        size,
+        notionalValue: notional,
+        entryPrice: parseFloat(p.average_entry_price || "0") || 0,
+        markPrice,
+        liqPrice:
+          parseFloat(p.live_values?.estimated_liquidation_price || "0") || 0,
+        unrealisedPnl: parseFloat(p.live_values?.unrealised_pnl || "0") || 0,
+        marginMode: p.current_margin_mode || "Cross",
+      };
+    })
+    .filter((p) => p.notionalValue > 0)
+    .sort((a, b) => b.notionalValue - a.notionalValue)
+    .slice(0, 30);
+
+  // Format Global Trade Tape
+  const recentGlobalTrades = globalTrades.slice(0, 35).map((t) => {
+    const mInfo = marketMap[t.market_id] || KNOWN_MARKETS[t.market_id] || {
+      symbol: "UNKNOWN",
+      underlying: "USDT",
+    };
+    const price = parseFloat(t.price || "0") || 0;
+    const volume = parseFloat(t.volume || "0") || 0;
+    return {
+      id: t.id,
+      symbol: mInfo.symbol,
+      underlying: mInfo.underlying,
+      side: t.side || "Buy",
+      price,
+      volume,
+      notional: price * volume,
+      buyerAccountId: t.buyer_account_id,
+      sellerAccountId: t.seller_account_id,
+      createdAtMs: t.created_at_ms,
+    };
+  });
+
+  // Format Global Liquidations (supports both v1 flat liquidation schema and legacy positions[] array)
+  const recentGlobalLiquidations = globalLiquidations.slice(0, 25).map((liq) => {
+    const firstPos = liq.positions?.[0] || {};
+    const marketId = liq.market_id || firstPos.market_id;
+    const mInfo = marketMap[marketId] ||
+      KNOWN_MARKETS[marketId] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+        markPrice: 0,
+      };
+    const size =
+      parseFloat(
+        liq.outcome_detail?.size ||
+          liq.position_before?.size ||
+          firstPos.liquidated_position_size ||
+          "0"
+      ) || 0;
+    const liqPrice =
+      parseFloat(liq.outcome_detail?.price || liq.mark_price || "0") ||
+      mInfo.markPrice ||
+      0;
+    return {
+      id: liq.liquidation_id,
+      accountId: liq.account_id,
+      symbol: mInfo.symbol,
+      underlying: mInfo.underlying,
+      size,
+      estValue: size * liqPrice,
+      status: liq.outcome || firstPos.status || "Liquidated",
+      createdAtMs: liq.created_at_ms,
+    };
+  });
+
+  // Format Top Accounts Leaderboard
+  const topTraders = globalAccounts
+    .map((a) => {
+      const equity = parseFloat(a.equity || "0") || 0;
+      const realisedPnl = parseFloat(a.realised_pnl || "0") || 0;
+      const unrealisedPnl = parseFloat(a.unrealised_pnl || "0") || 0;
+      return {
+        id: a.id,
+        address: a.address,
+        equity,
+        realisedPnl,
+        unrealisedPnl,
+        totalPnl: realisedPnl + unrealisedPnl,
+      };
+    })
+    .filter((a) => a.equity > 0 || a.totalPnl !== 0)
+    .sort((a, b) => b.totalPnl - a.totalPnl)
+    .slice(0, 25);
+
+  const primaryAsset = assetsList[0] || {};
+  const exchangeTvl = parseFloat(primaryAsset.current_tvl || "0") || 0;
+  const maxTvl = parseFloat(primaryAsset.max_tvl || "2000000") || 2000000;
+  const cooldownCount = Number(primaryAsset.cooldown_withdrawal_count || 0);
+  const cooldownTotal = parseFloat(primaryAsset.cooldown_withdrawal_total || "0") || 0;
+
+  // True shared Insurance Fund pool balance from /api/v1/insurance-sources (avoid double-counting per-market caps)
+  const trueInsurancePool = insuranceSourcesList.reduce(
+    (sum: number, src: any) =>
+      sum + (parseFloat(src?.available_balance || src?.balance || "0") || 0),
+    0
+  );
+
+  const exchangePayload = {
+    tvl: exchangeTvl,
+    maxTvl,
+    tvlUtilizationPct: maxTvl > 0 ? (exchangeTvl / maxTvl) * 100 : 0,
+    turnover24h: exchangeTurnover24h,
+    openInterest: exchangeOpenInterest,
+    insuranceFund: trueInsurancePool > 0 ? trueInsurancePool : exchangeInsurance,
+    cooldownCount,
+    cooldownTotal,
+    totalLongOi,
+    totalShortOi,
+    longShortRatioPct:
+      totalLongOi + totalShortOi > 0
+        ? (totalLongOi / (totalLongOi + totalShortOi)) * 100
+        : 50,
+    openPositionsCount: globalLongCount + globalShortCount,
+    globalLongCount,
+    globalShortCount,
+    markets: Object.values(marketMap).sort((a, b) => b.turnover24h - a.turnover24h),
+    whalePositions,
+    recentGlobalTrades,
+    recentGlobalLiquidations,
+    topTraders,
+    volumeLeaderboard: {
+      totalTraders: volumeLeaderboard.totalTraders,
+      totalExchangeUserVolume: volumeLeaderboard.totalExchangeUserVolume,
+      entries: volumeLeaderboard.entries,
+    },
+  };
+
+  if (!query) {
+    return NextResponse.json(
+      {
+        found: false,
+        query: "",
+        exchange: exchangePayload,
+      },
+      { status: 200 }
+    );
+  }
+
+  if (!account) {
+    return NextResponse.json(
+      {
+        found: false,
+        query,
+        exchange: exchangePayload,
+      },
+      { status: 404 }
+    );
+  }
+
+  const accountId = account.id;
+
+  const [fillsRes, livePosRes, histPosRes, depositsRes, withdrawalsRes, fundingRes, liqRes] =
+    await Promise.all([
+      fetchJson<{ data?: any[] }>(`${baseUrl}/accounts/${encodeURIComponent(accountId)}/fills?p[s]=1000`),
+      fetchJson<{ data?: any[] }>(`${baseUrl}/positions/live?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
+      fetchJson<{ data?: any[] }>(`${baseUrl}/positions/historic?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
+      fetchJson<{ data?: any[] }>(`${baseUrl}/deposits?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
+      fetchJson<{ data?: any[] }>(`${baseUrl}/withdrawals?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
+      fetchJson<{ data?: any[] }>(`${baseUrl}/funding-payments?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
+      fetchJson<{ data?: any[] }>(`${baseUrl}/liquidations?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
+    ]);
+
+  const fills = Array.isArray(fillsRes) ? fillsRes : fillsRes?.data || [];
+  const livePositions = Array.isArray(livePosRes) ? livePosRes : livePosRes?.data || [];
+  const historicPositions = Array.isArray(histPosRes) ? histPosRes : histPosRes?.data || [];
+  const deposits = Array.isArray(depositsRes) ? depositsRes : depositsRes?.data || [];
+  const withdrawals = Array.isArray(withdrawalsRes) ? withdrawalsRes : withdrawalsRes?.data || [];
+  const fundingPayments = Array.isArray(fundingRes) ? fundingRes : fundingRes?.data || [];
+  const liquidations = Array.isArray(liqRes) ? liqRes : liqRes?.data || [];
+
+  let totalVolume = 0;
+  let makerVolume = 0;
+  let takerVolume = 0;
+  let totalFees = 0;
+  let makerFillsCount = 0;
+  let takerFillsCount = 0;
+
+  const uniqueDays = new Set<string>();
+  const uniqueWeeks = new Set<string>();
+
+  const perMarketStats: Record<
+    string,
+    {
+      marketId: string;
+      symbol: string;
+      underlying: string;
+      volume: number;
+      makerVolume: number;
+      takerVolume: number;
+      fillsCount: number;
+      realisedPnl: number;
+      fees: number;
+    }
+  > = {};
+
+  for (const f of fills) {
+    const filledVal = parseFloat(f.filled_value || "0");
+    const price = parseFloat(f.price || "0");
+    const qty = parseFloat(f.volume || f.quantity || f.size || "0");
+    const vol = !isNaN(filledVal) && filledVal > 0 ? filledVal : price * qty;
+
+    const rawFee = f.realised_pnl_attribution?.trade_fee ?? f.fee ?? "0";
+    const fee = Math.abs(parseFloat(rawFee) || 0);
+    const pnl = parseFloat(f.realised_pnl || "0") || 0;
+
+    const isMaker =
+      typeof f.is_taker === "boolean"
+        ? !f.is_taker
+        : typeof f.is_maker === "boolean"
+        ? f.is_maker
+        : f.order_type === "Limit";
+
+    const mId = f.market_id || "unknown";
+    const mInfo = marketMap[mId] || KNOWN_MARKETS[mId] || {
+      symbol: "UNKNOWN",
+      underlying: "USDT",
+    };
+
+    if (!perMarketStats[mId]) {
+      perMarketStats[mId] = {
+        marketId: mId,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        volume: 0,
+        makerVolume: 0,
+        takerVolume: 0,
+        fillsCount: 0,
+        realisedPnl: 0,
+        fees: 0,
+      };
+    }
+
+    if (vol > 0) {
+      totalVolume += vol;
+      perMarketStats[mId].volume += vol;
+      perMarketStats[mId].fillsCount += 1;
+
+      if (isMaker) {
+        makerVolume += vol;
+        makerFillsCount += 1;
+        perMarketStats[mId].makerVolume += vol;
+      } else {
+        takerVolume += vol;
+        takerFillsCount += 1;
+        perMarketStats[mId].takerVolume += vol;
+      }
+    }
+
+    totalFees += fee;
+    perMarketStats[mId].fees += fee;
+    perMarketStats[mId].realisedPnl += pnl;
+
+    if (f.created_at_ms) {
+      const dt = new Date(Number(f.created_at_ms));
+      if (!isNaN(dt.getTime())) {
+        uniqueDays.add(dt.toISOString().slice(0, 10));
+        const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+        const weekNo = Math.ceil(
+          ((dt.getTime() - yearStart.getTime()) / 86400000 + 1) / 7
+        );
+        uniqueWeeks.add(`${dt.getUTCFullYear()}-W${weekNo}`);
+      }
+    }
+  }
+
+  const totalDeposits = deposits.reduce(
+    (sum, d) => sum + (parseFloat(d.amount || "0") || 0),
+    0
+  );
+  const totalWithdrawals = withdrawals.reduce(
+    (sum, w) => sum + (parseFloat(w.amount || "0") || 0),
+    0
+  );
+  const netDeposits = totalDeposits - totalWithdrawals;
+
+  const netFunding = fundingPayments.reduce(
+    (sum, fp) => sum + (parseFloat(fp.payment || fp.payment_amount || "0") || 0),
+    0
+  );
+
+  const closedTurnover = historicPositions.reduce(
+    (sum, p) => sum + (parseFloat(p.traded_turnover || "0") || 0),
+    0
+  );
+  const winningPositions = historicPositions.filter(
+    (p) => (parseFloat(p.realised_pnl || "0") || 0) > 0
+  ).length;
+  const winRate =
+    historicPositions.length > 0
+      ? (winningPositions / historicPositions.length) * 100
+      : 0;
+
+  const openInterestHeld = livePositions.reduce(
+    (sum, p) => sum + (parseFloat(p.live_values?.notional_value || "0") || 0),
+    0
+  );
+
+  const equity = parseFloat(account.equity || "0") || 0;
+  const availableBalance = parseFloat(account.available_balance || "0") || 0;
+  const marginAllocated =
+    (parseFloat(account.margin_allocated_cross_contracts || "0") || 0) +
+    (parseFloat(account.margin_allocated_isolated_contracts || "0") || 0);
+  const realisedPnl = parseFloat(account.realised_pnl || "0") || 0;
+  const unrealisedPnl = parseFloat(account.unrealised_pnl || "0") || 0;
+
+  const makerRatio = totalVolume > 0 ? (makerVolume / totalVolume) * 100 : 0;
+  const marketsTradedCount = Object.keys(perMarketStats).length;
+  const totalMarketsCount = Object.keys(marketMap).length || 6;
+
+  // Weighted Airdrop Score (0 - 100)
+  const volScore = Math.min(45, (Math.log10(Math.max(1, totalVolume)) / 5) * 33 + (makerRatio / 100) * 12);
+  const oiScore =
+    Math.min(15, (fundingPayments.length / 40) * 15) +
+    (openInterestHeld > 0 ? 10 : Math.min(10, (historicPositions.length / 5) * 10));
+  const tvlScore = Math.min(20, (Math.log10(Math.max(1, equity + netDeposits)) / 4) * 20);
+  const consistencyScore = Math.min(
+    10,
+    (marketsTradedCount / totalMarketsCount) * 5 + Math.min(5, uniqueDays.size * 0.8)
+  );
+  const airdropScore = Math.min(
+    100,
+    Math.round(volScore + oiScore + tvlScore + consistencyScore)
+  );
+
+  const tier =
+    airdropScore >= 80
+      ? "S"
+      : airdropScore >= 60
+      ? "A"
+      : airdropScore >= 35
+      ? "B"
+      : "C";
+
+  // Find user's exact Volume Rank in the global leaderboard
+  const userRankEntry = volumeLeaderboard.entries.find(
+    (e) =>
+      e.accountId.toLowerCase() === accountId.toLowerCase() ||
+      (account.address &&
+        e.address.toLowerCase() === account.address.toLowerCase())
+  );
+  const volumeRank = userRankEntry
+    ? userRankEntry.rank
+    : volumeLeaderboard.entries.filter((e) => e.totalVolume > totalVolume)
+        .length + 1;
+  const totalRankedTraders = Math.max(
+    volumeLeaderboard.totalTraders,
+    volumeRank
+  );
+  const volumePercentile =
+    totalRankedTraders > 0 ? (volumeRank / totalRankedTraders) * 100 : 100;
+  const volumeSharePct =
+    volumeLeaderboard.totalExchangeUserVolume > 0
+      ? (totalVolume / volumeLeaderboard.totalExchangeUserVolume) * 100
+      : 0;
+  const prevRankEntry =
+    volumeRank > 1 ? volumeLeaderboard.entries[volumeRank - 2] : null;
+  const volumeToNextRank = prevRankEntry
+    ? Math.max(0, prevRankEntry.totalVolume - totalVolume)
+    : 0;
+
+  return NextResponse.json({
+    found: true,
+    account: {
+      id: account.id,
+      address: account.address,
+      accountObjectId: account.account_object_id,
+      createdAtMs: account.created_at_ms,
+      equity,
+      availableBalance,
+      marginAllocated,
+      realisedPnl,
+      unrealisedPnl,
+      totalPnl: realisedPnl + unrealisedPnl,
+      roiPct: netDeposits > 0 ? ((realisedPnl + unrealisedPnl) / netDeposits) * 100 : 0,
+    },
+    stats: {
+      airdropScore,
+      tier,
+      volumeRank,
+      totalRankedTraders,
+      volumePercentile,
+      volumeSharePct,
+      volumeToNextRank,
+      totalVolume,
+      makerVolume,
+      takerVolume,
+      makerRatio,
+      totalFees,
+      fillsCount: fills.length,
+      makerFillsCount,
+      takerFillsCount,
+      totalDeposits,
+      depositsCount: deposits.length,
+      totalWithdrawals,
+      withdrawalsCount: withdrawals.length,
+      netDeposits,
+      openPositionsCount: livePositions.length,
+      openInterestHeld,
+      closedPositionsCount: historicPositions.length,
+      closedTurnover,
+      winRate,
+      winningPositions,
+      fundingCount: fundingPayments.length,
+      netFunding,
+      liquidationsCount: liquidations.length,
+      activeDays: uniqueDays.size,
+      activeWeeks: uniqueWeeks.size,
+      marketsTradedCount,
+      totalMarketsCount,
+    },
+    marketBreakdown: Object.values(perMarketStats).sort((a, b) => b.volume - a.volume),
+    livePositions: livePositions.map((p) => {
+      const mInfo = marketMap[p.market_id] || KNOWN_MARKETS[p.market_id] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+      };
+      return {
+        marketId: p.market_id,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        direction: p.direction,
+        size: parseFloat(p.size || "0") || 0,
+        entryPrice: parseFloat(p.average_entry_price || "0") || 0,
+        markPrice: parseFloat(p.live_values?.mark_price || "0") || 0,
+        liqPrice: parseFloat(p.live_values?.estimated_liquidation_price || "0") || 0,
+        notionalValue: parseFloat(p.live_values?.notional_value || "0") || 0,
+        marginAllocated: parseFloat(p.live_values?.margin_allocated_contracts || "0") || 0,
+        unrealisedPnl: parseFloat(p.live_values?.unrealised_pnl || "0") || 0,
+        realisedPnl: parseFloat(p.realised_pnl || "0") || 0,
+        marginMode: p.current_margin_mode || "Cross",
+      };
+    }),
+    historicPositions: historicPositions.slice(0, 50).map((p) => {
+      const mInfo = marketMap[p.market_id] || KNOWN_MARKETS[p.market_id] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+      };
+      return {
+        marketId: p.market_id,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        direction: p.direction,
+        status: p.status,
+        tradedVolume: parseFloat(p.traded_volume || "0") || 0,
+        tradedTurnover: parseFloat(p.traded_turnover || "0") || 0,
+        entryPrice: parseFloat(p.average_entry_price || "0") || 0,
+        closePrice: parseFloat(p.average_closing_price || "0") || 0,
+        realisedPnl: parseFloat(p.realised_pnl || "0") || 0,
+        updatedAtMs: p.updated_at_ms || p.created_at_ms,
+      };
+    }),
+    recentFills: fills.slice(0, 50).map((f) => {
+      const mInfo = marketMap[f.market_id] || KNOWN_MARKETS[f.market_id] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+      };
+      const isMaker =
+        typeof f.is_taker === "boolean"
+          ? !f.is_taker
+          : f.order_type === "Limit";
+      return {
+        id: f.trade_id || f.order_id,
+        marketId: f.market_id,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        direction: f.direction,
+        orderType: f.order_type,
+        isMaker,
+        price: parseFloat(f.price || "0") || 0,
+        volume: parseFloat(f.volume || "0") || 0,
+        filledValue: parseFloat(f.filled_value || "0") || 0,
+        fee: Math.abs(parseFloat(f.realised_pnl_attribution?.trade_fee || "0") || 0),
+        realisedPnl: parseFloat(f.realised_pnl || "0") || 0,
+        tradeContext: f.trade_context || "Trade",
+        createdAtMs: f.created_at_ms,
+      };
+    }),
+    deposits: deposits.map((d) => ({
+      id: d.id,
+      txDigest: d.tx_digest,
+      amount: parseFloat(d.amount || "0") || 0,
+      depositedAtMs: d.deposited_at_ms,
+    })),
+    fundingPayments: fundingPayments.slice(0, 30).map((fp) => {
+      const mInfo = marketMap[fp.market_id] || KNOWN_MARKETS[fp.market_id] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+      };
+      return {
+        id: fp.id,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        payment: parseFloat(fp.payment || "0") || 0,
+        rate: (parseFloat(fp.rate || "0") || 0) * 100,
+        side: fp.position_side,
+        size: parseFloat(fp.position_size || "0") || 0,
+        updatedAtMs: fp.updated_at_ms,
+      };
+    }),
+    exchange: exchangePayload,
+  });
+}
