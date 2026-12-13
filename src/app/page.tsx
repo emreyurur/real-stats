@@ -8,6 +8,24 @@ import SafeExecutionMonitorView from "@/components/SafeExecutionMonitorView";
 import WhaleTapeView from "@/components/WhaleTapeView";
 import SmartMoneyView from "@/components/SmartMoneyView";
 import OrderbookXRayView from "@/components/OrderbookXRayView";
+import FollowingAlertsDrawer from "@/components/FollowingAlertsDrawer";
+import type { TrackedPosition } from "@/app/api/alerts/positions/route";
+import {
+  AlertSettings,
+  DEFAULT_ALERT_SETTINGS,
+  FollowedTrader,
+  TraderAlertEvent,
+  diffTrackedPositions,
+  dispatchDiscordWebhook,
+  loadAlertLog,
+  loadAlertSettings,
+  loadFollowedTraders,
+  playAlertChime,
+  saveAlertLog,
+  saveAlertSettings,
+  saveFollowedTraders,
+  sendDesktopNotification,
+} from "@/lib/traderFollowStore";
 import TerminalSidebar, {
   MainView,
   NAV_ITEMS,
@@ -349,6 +367,14 @@ export default function RealStatsPage() {
   const [switchingNetwork, setSwitchingNetwork] = useState(false);
   const [mainView, setMainView] = useState<MainView>("exchange");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
+  const [followedTraders, setFollowedTraders] = useState<FollowedTrader[]>([]);
+  const [alertSettings, setAlertSettings] = useState<AlertSettings>(DEFAULT_ALERT_SETTINGS);
+  const [traderAlerts, setTraderAlerts] = useState<TraderAlertEvent[]>([]);
+  const [alertToasts, setAlertToasts] = useState<TraderAlertEvent[]>([]);
+  const [followedLivePositions, setFollowedLivePositions] = useState<TrackedPosition[]>([]);
+  const prevTrackedPosRef = React.useRef<Map<string, TrackedPosition>>(new Map());
+  const hasSeededTrackedPosRef = React.useRef<boolean>(false);
   const [searchInput, setSearchInput] = useState("");
   const [recentWallets, setRecentWallets] = useState<string[]>([]);
   const [data, setData] = useState<StatsResponse | null>(null);
@@ -373,6 +399,263 @@ export default function RealStatsPage() {
   useEffect(() => {
     networkRef.current = network;
   }, [network]);
+
+  // Hydrate followed traders, alert settings & alert history from localStorage
+  useEffect(() => {
+    setFollowedTraders(loadFollowedTraders());
+    setAlertSettings(loadAlertSettings());
+    setTraderAlerts(loadAlertLog());
+  }, []);
+
+  const isFollowingTrader = useCallback(
+    (accountId: string) => {
+      const lower = accountId.toLowerCase();
+      return followedTraders.some(
+        (t) => t.network === network && t.accountId.toLowerCase() === lower
+      );
+    },
+    [followedTraders, network]
+  );
+
+  const handleToggleFollow = useCallback(
+    (trader: { accountId: string; address: string; label?: string }) => {
+      const lower = trader.accountId.toLowerCase();
+      setFollowedTraders((prev) => {
+        const exists = prev.some(
+          (t) => t.network === network && t.accountId.toLowerCase() === lower
+        );
+        const next = exists
+          ? prev.filter(
+              (t) => !(t.network === network && t.accountId.toLowerCase() === lower)
+            )
+          : [
+              {
+                accountId: trader.accountId,
+                address: trader.address || "",
+                label: trader.label || "",
+                network,
+                followedAtMs: Date.now(),
+              },
+              ...prev,
+            ].slice(0, 25);
+        saveFollowedTraders(next);
+        return next;
+      });
+    },
+    [network]
+  );
+
+  const handleUnfollowTrader = useCallback(
+    (accountId: string) => {
+      const lower = accountId.toLowerCase();
+      setFollowedTraders((prev) => {
+        const next = prev.filter(
+          (t) => !(t.network === network && t.accountId.toLowerCase() === lower)
+        );
+        saveFollowedTraders(next);
+        return next;
+      });
+    },
+    [network]
+  );
+
+  const handleAddManualTrader = useCallback(
+    async (
+      walletOrId: string,
+      label: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch(
+          `/api/alerts/positions?accounts=${encodeURIComponent(
+            walletOrId
+          )}&net=${network}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+        const json = await res.json();
+        const resolved = json?.resolvedMap?.[walletOrId.toLowerCase()];
+        if (!resolved?.accountId) {
+          return {
+            ok: false,
+            error: `Account not found on ${getNetworkConfig(network).label}.`,
+          };
+        }
+        setFollowedTraders((prev) => {
+          const filtered = prev.filter(
+            (t) =>
+              !(
+                t.network === network &&
+                t.accountId.toLowerCase() === resolved.accountId.toLowerCase()
+              )
+          );
+          const next: FollowedTrader[] = [
+            {
+              accountId: resolved.accountId,
+              address: resolved.address || walletOrId,
+              label,
+              network,
+              followedAtMs: Date.now(),
+            },
+            ...filtered,
+          ].slice(0, 25);
+          saveFollowedTraders(next);
+          return next;
+        });
+        return { ok: true };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || "Failed to resolve wallet" };
+      }
+    },
+    [network]
+  );
+
+  const handleUpdateAlertSettings = useCallback((partial: Partial<AlertSettings>) => {
+    setAlertSettings((prev) => {
+      const next = { ...prev, ...partial };
+      saveAlertSettings(next);
+      return next;
+    });
+  }, []);
+
+  const triggerAlertEvents = useCallback(
+    async (events: TraderAlertEvent[]) => {
+      if (events.length === 0) return;
+      setTraderAlerts((prev) => {
+        const next = [...events, ...prev].slice(0, 60);
+        saveAlertLog(next);
+        return next;
+      });
+      setAlertToasts((prev) => [...events, ...prev].slice(0, 4));
+      for (const ev of events) {
+        setTimeout(() => {
+          setAlertToasts((prev) => prev.filter((t) => t.id !== ev.id));
+        }, 7000);
+      }
+      if (alertSettings.soundEnabled) {
+        playAlertChime(events[0].kind, events[0].direction);
+      }
+      if (alertSettings.desktopEnabled) {
+        for (const ev of events) sendDesktopNotification(ev);
+      }
+      if (alertSettings.discordWebhookUrl.trim()) {
+        for (const ev of events) {
+          await dispatchDiscordWebhook(alertSettings.discordWebhookUrl, ev);
+        }
+      }
+    },
+    [alertSettings]
+  );
+
+  const handleSendTestAlert = useCallback(async () => {
+    const netFollowed = followedTraders.filter((t) => t.network === network);
+    const sampleTrader = netFollowed[0];
+    const sampleMkt = liveMarkets[0];
+    const markPx = sampleMkt?.markPrice || 48000;
+    const ev: TraderAlertEvent = {
+      id: `test:${Date.now()}`,
+      kind: "TEST",
+      network,
+      accountId: sampleTrader?.accountId || "0x88735b7c00000000000000000000000000002c84",
+      address: sampleTrader?.address || "0x88735b7c00000000000000000000000000002c84",
+      traderLabel: sampleTrader?.label || "Smart #1",
+      symbol: sampleMkt?.symbol || "BTC-USDT",
+      underlying: sampleMkt?.underlying || "BTC",
+      direction: "Long",
+      notionalValue: 50000,
+      deltaNotional: 50000,
+      entryPrice: markPx,
+      markPrice: markPx,
+      timestampMs: Date.now(),
+      read: false,
+    };
+
+    setTraderAlerts((prev) => {
+      const next = [ev, ...prev].slice(0, 60);
+      saveAlertLog(next);
+      return next;
+    });
+    setAlertToasts((prev) => [ev, ...prev].slice(0, 4));
+    setTimeout(() => {
+      setAlertToasts((prev) => prev.filter((t) => t.id !== ev.id));
+    }, 7000);
+
+    if (alertSettings.soundEnabled) {
+      playAlertChime("OPENED", "Long");
+    }
+    if (alertSettings.desktopEnabled) {
+      sendDesktopNotification(ev);
+    }
+    let webhookMsg: string | undefined;
+    if (alertSettings.discordWebhookUrl.trim()) {
+      const wh = await dispatchDiscordWebhook(alertSettings.discordWebhookUrl, ev);
+      webhookMsg = wh.ok ? "Discord webhook sent" : `Webhook err: ${wh.error}`;
+    }
+    return { ok: true, webhookMsg };
+  }, [followedTraders, network, liveMarkets, alertSettings]);
+
+  // Global 6s live position watcher for followed traders on active network
+  useEffect(() => {
+    const netFollowed = followedTraders.filter((t) => t.network === network);
+    hasSeededTrackedPosRef.current = false;
+    prevTrackedPosRef.current = new Map();
+
+    if (netFollowed.length === 0) {
+      setFollowedLivePositions([]);
+      return;
+    }
+
+    let cancelled = false;
+    const followedByAcc = new Map<string, FollowedTrader>();
+    for (const t of netFollowed) {
+      followedByAcc.set(t.accountId.toLowerCase(), t);
+    }
+    const accountParam = netFollowed.map((t) => t.accountId).join(",");
+
+    const pollPositions = async () => {
+      try {
+        const res = await fetch(
+          `/api/alerts/positions?accounts=${encodeURIComponent(
+            accountParam
+          )}&net=${network}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        if (cancelled) return;
+        const positions: TrackedPosition[] = Array.isArray(json?.positions)
+          ? json.positions
+          : [];
+        setFollowedLivePositions(positions);
+
+        if (hasSeededTrackedPosRef.current) {
+          const newEvents = diffTrackedPositions(
+            prevTrackedPosRef.current,
+            positions,
+            followedByAcc,
+            network
+          );
+          if (newEvents.length > 0) {
+            triggerAlertEvents(newEvents);
+          }
+        } else {
+          hasSeededTrackedPosRef.current = true;
+        }
+
+        const nextMap = new Map<string, TrackedPosition>();
+        for (const p of positions) nextMap.set(p.key, p);
+        prevTrackedPosRef.current = nextMap;
+      } catch {
+        // silent poll retry
+      }
+    };
+
+    pollPositions();
+    const id = setInterval(pollPositions, 6_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [followedTraders, network, triggerAlertEvents]);
 
   const saveRecentWallet = useCallback((wallet: string) => {
     const clean = wallet.trim();
@@ -832,42 +1115,93 @@ export default function RealStatsPage() {
               </div>
             </div>
 
-            {/* Right: Global Search Wallet / Account ID */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!searchInput.trim()) return;
-                setMainView("portfolio");
-                fetchStats(searchInput);
-              }}
-              className="flex items-center gap-2 w-full md:w-[330px] xl:w-[380px] shrink-0"
-            >
-              <div className="relative flex-1 min-w-0">
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder={`Search ${netCfg.shortLabel} wallet or Account ID (0x...)`}
-                  className="w-full bg-[#0C0D16] border border-[#242738] focus:border-[#356BF8] rounded-lg pl-3.5 pr-8 py-2 text-xs text-[#F4F4F7] placeholder-[#676A7C] mono focus:outline-none transition"
-                />
-                {searchInput && (
+            {/* Right: Alerts Hub Bell + Global Search Wallet / Account ID */}
+            <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!searchInput.trim()) return;
+                  setMainView("portfolio");
+                  fetchStats(searchInput);
+                }}
+                className="flex items-center gap-2 flex-1 md:w-[310px] xl:w-[360px]"
+              >
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder={`Search ${netCfg.shortLabel} wallet or Account ID (0x...)`}
+                    className="w-full bg-[#0C0D16] border border-[#242738] focus:border-[#356BF8] rounded-lg pl-3.5 pr-8 py-2 text-xs text-[#F4F4F7] placeholder-[#676A7C] mono focus:outline-none transition"
+                  />
+                  {searchInput && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchInput("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#676A7C] hover:text-white text-xs cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={walletLoading || !searchInput.trim()}
+                  className="px-3.5 py-2 rounded-lg bg-[#F4F4F7] hover:bg-white text-[#05060C] font-semibold text-xs transition shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  {walletLoading ? "Searching..." : "Search"}
+                </button>
+              </form>
+
+              {/* Trader Alerts & Following Hub Button */}
+              {(() => {
+                const netFollowCount = followedTraders.filter(
+                  (t) => t.network === network
+                ).length;
+                const unreadCount = traderAlerts.filter(
+                  (a) => a.network === network && !a.read
+                ).length;
+                return (
                   <button
                     type="button"
-                    onClick={() => setSearchInput("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#676A7C] hover:text-white text-xs cursor-pointer"
+                    onClick={() => setAlertsDrawerOpen(true)}
+                    title="Trader Alerts & Following Hub"
+                    aria-label="Open trader alerts and following hub"
+                    className={`relative h-[34px] px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer shrink-0 ${
+                      netFollowCount > 0 || unreadCount > 0
+                        ? "bg-[#141828] border-[#2E3656] text-white hover:border-[#356BF8]"
+                        : "bg-[#0C0D16] border-[#242738] text-[#8B8D9C] hover:text-white hover:border-[#356BF8]"
+                    }`}
                   >
-                    ✕
+                    <svg
+                      className="w-4 h-4 shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    </svg>
+                    <span className="hidden sm:inline text-[11px]">
+                      Alerts
+                    </span>
+                    {netFollowCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded bg-[#1E243C] text-[#DFE0E7] text-[10px] mono font-bold">
+                        {netFollowCount}
+                      </span>
+                    )}
+                    {unreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#25E58D] text-[#05060C] text-[9.5px] font-extrabold mono flex items-center justify-center">
+                        {unreadCount > 9 ? "9+" : unreadCount}
+                      </span>
+                    )}
                   </button>
-                )}
-              </div>
-              <button
-                type="submit"
-                disabled={walletLoading || !searchInput.trim()}
-                className="px-3.5 py-2 rounded-lg bg-[#F4F4F7] hover:bg-white text-[#05060C] font-semibold text-xs transition shrink-0 disabled:opacity-50 cursor-pointer"
-              >
-                {walletLoading ? "Searching..." : "Search"}
-              </button>
-            </form>
+                );
+              })()}
+            </div>
           </div>
         </header>
 
@@ -883,7 +1217,12 @@ export default function RealStatsPage() {
 
           {/* ==================== VIEW -3: SMART MONEY CONSENSUS & REKT HALL OF FAME ==================== */}
           {mainView === "smart-money" && (
-            <SmartMoneyView onInspectAccount={inspectAccount} network={network} />
+            <SmartMoneyView
+              onInspectAccount={inspectAccount}
+              network={network}
+              isFollowing={isFollowingTrader}
+              onToggleFollow={handleToggleFollow}
+            />
           )}
 
           {/* ==================== VIEW -2: LIVE WHALE & LIQUIDATION TAPE ==================== */}
@@ -1343,6 +1682,25 @@ export default function RealStatsPage() {
                                         YOU
                                       </span>
                                     )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleToggleFollow({
+                                          accountId: e.accountId,
+                                          address: e.address,
+                                          label: `Rank #${e.rank}`,
+                                        })
+                                      }
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
+                                        isFollowingTrader(e.accountId)
+                                          ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                                          : "bg-[#131624] text-[#8B8D9C] border-[#24283D] hover:text-white hover:border-[#356BF8]"
+                                      }`}
+                                    >
+                                      {isFollowingTrader(e.accountId)
+                                        ? "Following"
+                                        : "Follow"}
+                                    </button>
                                   </div>
                                 </td>
                                 <td className="py-2.5 px-4 mono font-bold text-white">
@@ -1888,6 +2246,26 @@ export default function RealStatsPage() {
                       className="text-[10px] text-[#68CDFF] hover:text-white bg-[#356BF8]/15 border border-[#356BF8]/30 px-2 py-0.5 rounded transition cursor-pointer font-semibold"
                     >
                       Share Link
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleToggleFollow({
+                          accountId: acc.id,
+                          address: acc.address,
+                          label: stats.volumeRank ? `Rank #${stats.volumeRank}` : "",
+                        })
+                      }
+                      className={`text-[10px] px-2.5 py-0.5 rounded border transition cursor-pointer font-semibold ${
+                        isFollowingTrader(acc.id)
+                          ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                          : "bg-[#141726] text-[#DFE0E7] border-[#292E47] hover:border-[#356BF8] hover:text-white"
+                      }`}
+                    >
+                      {isFollowingTrader(acc.id)
+                        ? "Following • Alerts On"
+                        : "Follow & Alert"}
                     </button>
 
                     {copiedText && (
@@ -2957,6 +3335,25 @@ export default function RealStatsPage() {
                                         YOU
                                       </span>
                                     )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleToggleFollow({
+                                          accountId: e.accountId,
+                                          address: e.address,
+                                          label: `Rank #${e.rank}`,
+                                        })
+                                      }
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
+                                        isFollowingTrader(e.accountId)
+                                          ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                                          : "bg-[#131624] text-[#8B8D9C] border-[#24283D] hover:text-white hover:border-[#356BF8]"
+                                      }`}
+                                    >
+                                      {isFollowingTrader(e.accountId)
+                                        ? "Following"
+                                        : "Follow"}
+                                    </button>
                                   </div>
                                 </td>
                                 <td className="py-2.5 px-4 mono font-bold text-white">
@@ -3035,6 +3432,42 @@ export default function RealStatsPage() {
         </div>
       </footer>
       </div>
+
+      {/* Following & Live Position Alerts Hub + Floating Toasts */}
+      <FollowingAlertsDrawer
+        open={alertsDrawerOpen}
+        onClose={() => setAlertsDrawerOpen(false)}
+        network={network}
+        followedTraders={followedTraders}
+        livePositions={followedLivePositions}
+        alerts={traderAlerts}
+        toasts={alertToasts}
+        onDismissToast={(id) =>
+          setAlertToasts((prev) => prev.filter((t) => t.id !== id))
+        }
+        settings={alertSettings}
+        onUpdateSettings={handleUpdateAlertSettings}
+        onAddManualTrader={handleAddManualTrader}
+        onUnfollow={handleUnfollowTrader}
+        onMarkAllRead={() => {
+          setTraderAlerts((prev) => {
+            const next = prev.map((a) =>
+              a.network === network ? { ...a, read: true } : a
+            );
+            saveAlertLog(next);
+            return next;
+          });
+        }}
+        onClearAlerts={() => {
+          setTraderAlerts((prev) => {
+            const next = prev.filter((a) => a.network !== network);
+            saveAlertLog(next);
+            return next;
+          });
+        }}
+        onSendTestAlert={handleSendTestAlert}
+        onInspectAccount={inspectAccount}
+      />
     </div>
   );
 }

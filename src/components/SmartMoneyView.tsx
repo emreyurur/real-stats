@@ -165,9 +165,13 @@ function signalBadgeClass(signal: MarketConsensus["signal"]) {
 export default function SmartMoneyView({
   onInspectAccount,
   network = "mainnet",
+  isFollowing,
+  onToggleFollow,
 }: {
   onInspectAccount: (query: string) => void;
   network?: RealNetwork;
+  isFollowing?: (accountId: string) => boolean;
+  onToggleFollow?: (trader: { accountId: string; address: string; label?: string }) => void;
 }) {
   const netCfg = getNetworkConfig(network);
   const [data, setData] = useState<SmartMoneyResponse | null>(null);
@@ -857,14 +861,35 @@ export default function SmartMoneyView({
                             #{p.traderRank}
                           </td>
                           <td className="py-2.5 px-4">
-                            <button
-                              type="button"
-                              onClick={() => onInspectAccount(p.address || p.accountId)}
-                              className="mono text-[#68CDFF] hover:underline font-medium cursor-pointer"
-                              title={p.address || p.accountId}
-                            >
-                              {shortHash(p.address || p.accountId)}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onInspectAccount(p.address || p.accountId)}
+                                className="mono text-[#68CDFF] hover:underline font-medium cursor-pointer"
+                                title={p.address || p.accountId}
+                              >
+                                {shortHash(p.address || p.accountId)}
+                              </button>
+                              {onToggleFollow && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onToggleFollow({
+                                      accountId: p.accountId,
+                                      address: p.address,
+                                      label: `Smart #${p.traderRank}`,
+                                    })
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
+                                    isFollowing?.(p.accountId)
+                                      ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                                      : "bg-[#131624] text-[#8B8D9C] border-[#24283D] hover:text-white hover:border-[#356BF8]"
+                                  }`}
+                                >
+                                  {isFollowing?.(p.accountId) ? "Following" : "Follow"}
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="py-2.5 px-4">
                             <div className="flex items-center gap-2">
@@ -939,14 +964,35 @@ export default function SmartMoneyView({
                           </span>
                         </td>
                         <td className="py-2.5 px-4">
-                          <button
-                            type="button"
-                            onClick={() => onInspectAccount(t.address || t.accountId)}
-                            className="mono text-[#68CDFF] hover:underline font-medium cursor-pointer"
-                            title={t.address || t.accountId}
-                          >
-                            {shortHash(t.address || t.accountId)}
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onInspectAccount(t.address || t.accountId)}
+                              className="mono text-[#68CDFF] hover:underline font-medium cursor-pointer"
+                              title={t.address || t.accountId}
+                            >
+                              {shortHash(t.address || t.accountId)}
+                            </button>
+                            {onToggleFollow && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleFollow({
+                                    accountId: t.accountId,
+                                    address: t.address,
+                                    label: `Smart #${t.rank}`,
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
+                                  isFollowing?.(t.accountId)
+                                    ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                                    : "bg-[#131624] text-[#8B8D9C] border-[#24283D] hover:text-white hover:border-[#356BF8]"
+                                }`}
+                              >
+                                {isFollowing?.(t.accountId) ? "Following" : "Follow"}
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-4 mono font-bold text-[#25E58D]">
                           {formatSignedUSD(t.totalPnl, 2)}
