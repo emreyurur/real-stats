@@ -15,9 +15,22 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "REAL | Portfolio & Stats",
+  title: "REAL Analytics | Perpetuals Intelligence & Portfolio",
   description:
-    "Track your REAL perpetuals volume, PnL, open interest, maker ratio, and airdrop metrics.",
+    "Real-time REAL Mainnet & Testnet analytics: global TVL, volume leaderboard, wallet portfolio lookup, liquidation heatmap, safe execution slippage monitor, and live whale tape.",
+  openGraph: {
+    title: "REAL Analytics | Perpetuals Intelligence & Portfolio",
+    description:
+      "Real-time REAL Mainnet & Testnet analytics: global TVL, volume leaderboard, wallet portfolio lookup, liquidation heatmap, safe execution slippage monitor, and live whale tape.",
+    type: "website",
+    siteName: "REAL Analytics",
+  },
+  twitter: {
+    card: "summary",
+    title: "REAL Analytics | Perpetuals Intelligence & Portfolio",
+    description:
+      "Real-time REAL Mainnet & Testnet analytics: global TVL, volume leaderboard, wallet portfolio lookup, liquidation heatmap, safe execution slippage monitor, and live whale tape.",
+  },
   icons: {
     icon: "/favicon.ico",
   },
