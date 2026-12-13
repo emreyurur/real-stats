@@ -114,12 +114,48 @@ export default function FollowingAlertsDrawer({
   const [addError, setAddError] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [notifPermission, setNotifPermission] = useState<string>("default");
+  const [notifHint, setNotifHint] = useState<string | null>(null);
 
   useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window) {
-      setNotifPermission(Notification.permission);
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifPermission("unsupported");
+      return;
     }
-  }, [open]);
+    const syncPerm = () => {
+      const p = Notification.permission;
+      setNotifPermission(p);
+      if (p === "granted") {
+        setNotifHint(null);
+      }
+    };
+    syncPerm();
+
+    let permStatus: PermissionStatus | null = null;
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "notifications" as PermissionName })
+        .then((status) => {
+          permStatus = status;
+          status.onchange = () => {
+            const p = Notification.permission;
+            setNotifPermission(p);
+            if (p === "granted") {
+              setNotifHint(null);
+              onUpdateSettings({ desktopEnabled: true });
+            } else if (p === "denied") {
+              onUpdateSettings({ desktopEnabled: false });
+            }
+          };
+        })
+        .catch(() => {});
+    }
+
+    window.addEventListener("focus", syncPerm);
+    return () => {
+      window.removeEventListener("focus", syncPerm);
+      if (permStatus) permStatus.onchange = null;
+    };
+  }, [open, onUpdateSettings]);
 
   useEffect(() => {
     if (!open) return;
@@ -135,20 +171,51 @@ export default function FollowingAlertsDrawer({
   const unreadCount = netAlerts.filter((a) => !a.read).length;
 
   const handleToggleDesktop = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifHint("This browser does not support desktop push notifications.");
+      return;
+    }
     if (settings.desktopEnabled) {
       onUpdateSettings({ desktopEnabled: false });
+      setNotifHint(null);
       return;
     }
     if (Notification.permission === "granted") {
       setNotifPermission("granted");
+      setNotifHint(null);
       onUpdateSettings({ desktopEnabled: true });
       return;
     }
-    const perm = await Notification.requestPermission();
-    setNotifPermission(perm);
-    if (perm === "granted") {
-      onUpdateSettings({ desktopEnabled: true });
+    if (Notification.permission === "denied") {
+      setNotifPermission("denied");
+      setNotifHint(
+        'Notifications are blocked by your browser. Click the bell/lock icon in the address bar → set Notifications to "Allow".'
+      );
+      return;
+    }
+
+    setNotifHint(
+      'Check your browser prompt or click the bell icon in the address bar and choose "Allow" — this toggle will switch ON automatically.'
+    );
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === "granted") {
+        setNotifHint(null);
+        onUpdateSettings({ desktopEnabled: true });
+      } else if (perm === "denied") {
+        setNotifHint(
+          'Notifications were blocked. Click the bell/site-settings icon in the address bar and set Notifications to "Allow".'
+        );
+      } else {
+        setNotifHint(
+          'Browser used a quiet prompt. Click the bell icon in the address bar and choose "Allow" for this site.'
+        );
+      }
+    } catch {
+      setNotifHint(
+        'Could not open notification prompt. Enable Notifications via the icon in your browser address bar.'
+      );
     }
   };
 
@@ -575,27 +642,34 @@ export default function FollowingAlertsDrawer({
               {tab === "settings" && (
                 <div className="space-y-3.5">
                   {/* Browser Desktop Notifications */}
-                  <div className="bg-[#0C0E18] border border-[#202438] rounded-xl p-3.5 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-semibold text-white">
-                        Browser Desktop Push
+                  <div className="bg-[#0C0E18] border border-[#202438] rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-semibold text-white">
+                          Browser Desktop Push
+                        </div>
+                        <p className="text-[11px] text-[#8B8D9C] mt-0.5">
+                          OS notification even when tab is in background (Permission:{" "}
+                          <span className="mono text-[#DFE0E7]">{notifPermission}</span>)
+                        </p>
                       </div>
-                      <p className="text-[11px] text-[#8B8D9C] mt-0.5">
-                        OS notification even when tab is in background (Permission:{" "}
-                        <span className="mono text-[#DFE0E7]">{notifPermission}</span>)
-                      </p>
+                      <button
+                        type="button"
+                        onClick={handleToggleDesktop}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 ${
+                          settings.desktopEnabled
+                            ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                            : "bg-[#151828] text-[#8B8D9C] border-[#262B42]"
+                        }`}
+                      >
+                        {settings.desktopEnabled ? "ON" : "OFF"}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleToggleDesktop}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 ${
-                        settings.desktopEnabled
-                          ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
-                          : "bg-[#151828] text-[#8B8D9C] border-[#262B42]"
-                      }`}
-                    >
-                      {settings.desktopEnabled ? "ON" : "OFF"}
-                    </button>
+                    {notifHint && (
+                      <p className="text-[11px] text-[#FFD268] bg-[#F6B51E]/10 border border-[#F6B51E]/25 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                        {notifHint}
+                      </p>
+                    )}
                   </div>
 
                   {/* Sound Chime */}
