@@ -6,6 +6,12 @@ import { RealNetwork, getNetworkConfig, parseNetwork } from "@/lib/network";
 import LiquidationSniperView from "@/components/LiquidationSniperView";
 import SafeExecutionMonitorView from "@/components/SafeExecutionMonitorView";
 import WhaleTapeView from "@/components/WhaleTapeView";
+import SmartMoneyView from "@/components/SmartMoneyView";
+import OrderbookXRayView from "@/components/OrderbookXRayView";
+import TerminalSidebar, {
+  MainView,
+  NAV_ITEMS,
+} from "@/components/TerminalSidebar";
 import RealSplashLoader, { RealEmblemMark } from "@/components/RealSplashLoader";
 import {
   ExchangeStatsSkeleton,
@@ -163,6 +169,26 @@ interface TraderVolumeEntry {
   percentile: number;
 }
 
+interface OpenOrderItem {
+  id: string;
+  marketId: string;
+  symbol: string;
+  underlying: string;
+  side: "Buy" | "Sell";
+  orderKind: "Limit" | "SL" | "TP" | "Trigger";
+  status: string;
+  price: number;
+  markPrice: number;
+  remainingQty: number;
+  orderValue: number;
+  positionPct: number | null;
+  reduceOnly: boolean;
+  postOnly: boolean;
+  triggerCondition: string;
+  referencePrice: string;
+  createdAtMs: number;
+}
+
 interface StatsResponse {
   found: boolean;
   account?: {
@@ -219,6 +245,7 @@ interface StatsResponse {
   recentFills?: FillItem[];
   deposits?: DepositItem[];
   fundingPayments?: FundingItem[];
+  openOrders?: OpenOrderItem[];
   exchange?: {
     tvl: number;
     maxTvl: number;
@@ -320,9 +347,8 @@ function TokenIcon({
 export default function RealStatsPage() {
   const [network, setNetwork] = useState<RealNetwork>("mainnet");
   const [switchingNetwork, setSwitchingNetwork] = useState(false);
-  const [mainView, setMainView] = useState<
-    "portfolio" | "exchange" | "liquidations" | "execution" | "whales"
-  >("exchange");
+  const [mainView, setMainView] = useState<MainView>("exchange");
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [recentWallets, setRecentWallets] = useState<string[]>([]);
   const [data, setData] = useState<StatsResponse | null>(null);
@@ -331,7 +357,7 @@ export default function RealStatsPage() {
   const [walletLoading, setWalletLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "positions" | "history" | "fills" | "transfers" | "ranking"
+    "positions" | "orders" | "history" | "fills" | "transfers" | "ranking"
   >("positions");
   const [exchangeTab, setExchangeTab] = useState<
     "volume" | "whales" | "leaderboard" | "trades" | "liquidations"
@@ -607,113 +633,153 @@ export default function RealStatsPage() {
     C: "bg-white/10 text-[#B0B1BD] border-white/15",
   };
 
+  const currentNav =
+    NAV_ITEMS.find((i) => i.id === mainView) || NAV_ITEMS[0];
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#05060C] text-[#F4F4F7]">
-      {/* Top Infinite Marquee Ticker Bar */}
-      {markets.length > 0 && (
-        <div
-          className="h-9 border-b border-[#1C1E2A] bg-[#080911] flex flex-row items-center overflow-hidden relative select-none"
-          onMouseEnter={() => {
-            isTickerHovered.current = true;
-          }}
-          onMouseLeave={() => {
-            isTickerHovered.current = false;
-          }}
-        >
-          {/* Scrolling Pairs Track */}
-          <div className="flex-1 overflow-hidden h-full flex items-center relative">
-            <div
-              ref={tickerRef}
-              className="flex flex-row flex-nowrap items-center w-max will-change-transform"
-            >
-              {[...markets, ...markets, ...markets, ...markets].map((m, idx) => {
-                const isUp = m.priceChange24h >= 0;
-                return (
-                  <div
-                    key={`${m.id}-${idx}`}
-                    className="inline-flex flex-row items-center gap-2.5 px-5 border-r border-[#181B28] text-xs whitespace-nowrap shrink-0"
-                  >
-                    <TokenIcon symbol={m.underlying} size={16} />
-                    <span className="font-semibold text-[#DFE0E7]">
-                      {m.symbol}
-                    </span>
-                    <span className="mono text-[#F4F4F7] font-medium">
-                      {formatPrice(m.markPrice)}
-                    </span>
-                    <span
-                      className={`mono text-[11px] font-medium px-1.5 py-0.5 rounded ${
-                        isUp
-                          ? "bg-[#25E58D]/10 text-[#25E58D]"
-                          : "bg-[#FF2B54]/10 text-[#FF2B54]"
-                      }`}
-                    >
-                      {isUp ? "+" : ""}
-                      {m.priceChange24h.toFixed(2)}%
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+    <div className="min-h-screen flex bg-[#05060C] text-[#F4F4F7] overflow-x-clip">
+      {/* Modern Trading Sidebar + Mobile Drawer + Mobile Bottom Bar */}
+      <TerminalSidebar
+        mainView={mainView}
+        onSelectView={(view) => {
+          setMainView(view);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+        network={network}
+        onSwitchNetwork={handleSwitchNetwork}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        marketsCount={markets.length}
+      />
 
-          {/* Right Pinned Protocol Stats */}
-          {exchange && (
-            <div className="hidden lg:flex items-center gap-4 px-4 h-full bg-[#080911] border-l border-[#1C1E2A] text-[11px] text-[#8B8D9C] shrink-0 z-10">
-              <span>
-                TVL{" "}
-                <strong className="mono text-[#F4F4F7]">
-                  {formatCompactUSD(exchange.tvl)}
-                </strong>
-              </span>
-              <span>•</span>
-              <span>
-                24h Vol{" "}
-                <strong className="mono text-[#F4F4F7]">
-                  {formatCompactUSD(exchange.turnover24h)}
-                </strong>
-              </span>
-              <span>•</span>
-              <span>
-                OI{" "}
-                <strong className="mono text-[#F4F4F7]">
-                  {formatCompactUSD(exchange.openInterest)}
-                </strong>
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Main Header */}
-      <header className="sticky top-0 z-30 border-b border-[#1C1E2A] bg-[#05060C]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center justify-between sm:justify-start gap-2.5">
-              <button
-                type="button"
-                onClick={() => setMainView("exchange")}
-                className="cursor-pointer flex items-center shrink-0"
-                title={`${netCfg.label} Analytics`}
-              >
-                <img
-                  src="/real-logo.svg"
-                  alt="REAL"
-                  className="h-5 w-auto select-none"
-                />
-              </button>
-
-              {/* Mainnet / Testnet Network Switcher */}
+      {/* Right Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        {/* Top Infinite Marquee Ticker Bar */}
+        {markets.length > 0 && (
+          <div
+            className="h-9 border-b border-[#1C1E2A] bg-[#080911] flex flex-row items-center overflow-hidden relative select-none"
+            onMouseEnter={() => {
+              isTickerHovered.current = true;
+            }}
+            onMouseLeave={() => {
+              isTickerHovered.current = false;
+            }}
+          >
+            {/* Scrolling Pairs Track */}
+            <div className="flex-1 min-w-0 overflow-hidden h-full flex items-center relative">
               <div
-                className="inline-flex items-center bg-[#0C0D16] p-0.5 rounded-lg border border-[#222536] shrink-0"
+                ref={tickerRef}
+                className="flex flex-row flex-nowrap items-center w-max will-change-transform"
+              >
+                {[...markets, ...markets, ...markets, ...markets].map((m, idx) => {
+                  const isUp = m.priceChange24h >= 0;
+                  return (
+                    <div
+                      key={`${m.id}-${idx}`}
+                      className="inline-flex flex-row items-center gap-2.5 px-4 sm:px-5 border-r border-[#181B28] text-xs whitespace-nowrap shrink-0"
+                    >
+                      <TokenIcon symbol={m.underlying} size={16} />
+                      <span className="font-semibold text-[#DFE0E7]">
+                        {m.symbol}
+                      </span>
+                      <span className="mono text-[#F4F4F7] font-medium">
+                        {formatPrice(m.markPrice)}
+                      </span>
+                      <span
+                        className={`mono text-[11px] font-medium px-1.5 py-0.5 rounded ${
+                          isUp
+                            ? "bg-[#25E58D]/10 text-[#25E58D]"
+                            : "bg-[#FF2B54]/10 text-[#FF2B54]"
+                        }`}
+                      >
+                        {isUp ? "+" : ""}
+                        {m.priceChange24h.toFixed(2)}%
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Pinned Protocol Stats */}
+            {exchange && (
+              <div className="hidden xl:flex items-center gap-4 px-4 h-full bg-[#080911] border-l border-[#1C1E2A] text-[11px] text-[#8B8D9C] shrink-0 z-10">
+                <span>
+                  TVL{" "}
+                  <strong className="mono text-[#F4F4F7]">
+                    {formatCompactUSD(exchange.tvl)}
+                  </strong>
+                </span>
+                <span>•</span>
+                <span>
+                  24h Vol{" "}
+                  <strong className="mono text-[#F4F4F7]">
+                    {formatCompactUSD(exchange.turnover24h)}
+                  </strong>
+                </span>
+                <span>•</span>
+                <span>
+                  OI{" "}
+                  <strong className="mono text-[#F4F4F7]">
+                    {formatCompactUSD(exchange.openInterest)}
+                  </strong>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Sleek Top Utility Header */}
+        <header className="sticky top-0 z-30 border-b border-[#1A1D2B] bg-[#05060C]/92 backdrop-blur-md">
+          <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-2.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+            {/* Left: Mobile Drawer Trigger + Logo + Network | Desktop Active View Header */}
+            <div className="flex items-center justify-between md:justify-start gap-3 min-w-0">
+              <div className="flex items-center gap-2.5 lg:hidden min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(true)}
+                  aria-label="Open navigation menu"
+                  className="w-9 h-9 rounded-lg bg-[#0C0D16] hover:bg-[#151828] border border-[#222536] flex items-center justify-center text-[#DFE0E7] shrink-0 transition cursor-pointer"
+                >
+                  <svg
+                    className="w-4 h-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  >
+                    <line x1="4" y1="6" x2="20" y2="6" />
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <line x1="4" y1="18" x2="20" y2="18" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMainView("exchange")}
+                  className="cursor-pointer flex items-center shrink-0"
+                  title={`${netCfg.label} Analytics`}
+                >
+                  <img
+                    src="/real-logo.svg"
+                    alt="REAL"
+                    className="h-[18px] w-auto select-none"
+                  />
+                </button>
+              </div>
+
+              {/* Mobile / Tablet Compact Network Switcher */}
+              <div
+                className="inline-flex lg:hidden items-center bg-[#0C0D16] p-0.5 rounded-lg border border-[#222536] shrink-0"
                 role="group"
-                aria-label="Network selector"
+                aria-label="Mobile network selector"
               >
                 <button
                   type="button"
                   onClick={() => handleSwitchNetwork("mainnet")}
                   className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer flex items-center gap-1.5 ${
                     network === "mainnet"
-                      ? "bg-[#191D2E] text-white border border-[#2E3450] shadow-sm"
+                      ? "bg-[#191D2E] text-white border border-[#2E3450]"
                       : "text-[#676A7C] hover:text-[#DFE0E7] border border-transparent"
                   }`}
                 >
@@ -729,7 +795,7 @@ export default function RealStatsPage() {
                   onClick={() => handleSwitchNetwork("testnet")}
                   className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer flex items-center gap-1.5 ${
                     network === "testnet"
-                      ? "bg-[#F6B51E]/15 text-[#FFD268] border border-[#F6B51E]/35 shadow-sm"
+                      ? "bg-[#F6B51E]/15 text-[#FFD268] border border-[#F6B51E]/35"
                       : "text-[#676A7C] hover:text-[#DFE0E7] border border-transparent"
                   }`}
                 >
@@ -741,115 +807,89 @@ export default function RealStatsPage() {
                   Testnet
                 </button>
               </div>
+
+              {/* Desktop Active View Context Breadcrumb */}
+              <div className="hidden lg:flex items-center gap-3 min-w-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-sm font-bold text-white tracking-tight truncate">
+                      {currentNav.label}
+                    </h1>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold mono ${
+                        network === "mainnet"
+                          ? "bg-[#25E58D]/10 text-[#25E58D] border border-[#25E58D]/25"
+                          : "bg-[#F6B51E]/15 text-[#FFD268] border border-[#F6B51E]/30"
+                      }`}
+                    >
+                      {netCfg.shortLabel}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#676A7C] truncate">
+                    {currentNav.subtitle}
+                  </p>
+                </div>
+              </div>
             </div>
 
-            <span className="hidden sm:block h-4 w-[1px] bg-[#262836] shrink-0" />
-
-            {/* View Switcher Pill */}
-            <nav className="flex items-center bg-[#0C0D16] p-1 rounded-xl border border-[#222536] overflow-x-auto">
-              <button
-                type="button"
-                onClick={() => setMainView("exchange")}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                  mainView === "exchange"
-                    ? "bg-[#F4F4F7] text-[#05060C]"
-                    : "text-[#8B8D9C] hover:text-white"
-                }`}
-              >
-                Exchange Stats
-              </button>
-              <button
-                type="button"
-                onClick={() => setMainView("portfolio")}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  mainView === "portfolio"
-                    ? "bg-[#F4F4F7] text-[#05060C]"
-                    : "text-[#8B8D9C] hover:text-white"
-                }`}
-              >
-                Portfolio
-              </button>
-              <button
-                type="button"
-                onClick={() => setMainView("liquidations")}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                  mainView === "liquidations"
-                    ? "bg-[#F4F4F7] text-[#05060C]"
-                    : "text-[#8B8D9C] hover:text-white"
-                }`}
-              >
-                Liquidation Map
-              </button>
-              <button
-                type="button"
-                onClick={() => setMainView("execution")}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                  mainView === "execution"
-                    ? "bg-[#F4F4F7] text-[#05060C]"
-                    : "text-[#8B8D9C] hover:text-white"
-                }`}
-              >
-                Execution Monitor
-              </button>
-              <button
-                type="button"
-                onClick={() => setMainView("whales")}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                  mainView === "whales"
-                    ? "bg-[#F4F4F7] text-[#05060C]"
-                    : "text-[#8B8D9C] hover:text-white"
-                }`}
-              >
-                Whale Tape
-              </button>
-            </nav>
-          </div>
-
-          {/* Search Wallet / Account ID */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!searchInput.trim()) return;
-              setMainView("portfolio");
-              fetchStats(searchInput);
-            }}
-            className="flex items-center gap-2 w-full xl:w-[360px]"
-          >
-            <div className="relative flex-1">
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={`Search ${netCfg.shortLabel} wallet or Account ID (0x...)`}
-                className="w-full bg-[#0C0D16] border border-[#262836] focus:border-[#356BF8] rounded-lg pl-3.5 pr-8 py-2 text-xs text-[#F4F4F7] placeholder-[#676A7C] mono focus:outline-none transition"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={() => setSearchInput("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#676A7C] hover:text-white text-xs"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-            <button
-              type="submit"
-              disabled={walletLoading || !searchInput.trim()}
-              className="px-4 py-2 rounded-lg bg-[#F4F4F7] hover:bg-white text-[#05060C] font-semibold text-xs transition shrink-0 disabled:opacity-50 cursor-pointer"
+            {/* Right: Global Search Wallet / Account ID */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!searchInput.trim()) return;
+                setMainView("portfolio");
+                fetchStats(searchInput);
+              }}
+              className="flex items-center gap-2 w-full md:w-[330px] xl:w-[380px] shrink-0"
             >
-              {walletLoading ? "Searching..." : "Search"}
-            </button>
-          </form>
-        </div>
-      </header>
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder={`Search ${netCfg.shortLabel} wallet or Account ID (0x...)`}
+                  className="w-full bg-[#0C0D16] border border-[#242738] focus:border-[#356BF8] rounded-lg pl-3.5 pr-8 py-2 text-xs text-[#F4F4F7] placeholder-[#676A7C] mono focus:outline-none transition"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#676A7C] hover:text-white text-xs cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={walletLoading || !searchInput.trim()}
+                className="px-3.5 py-2 rounded-lg bg-[#F4F4F7] hover:bg-white text-[#05060C] font-semibold text-xs transition shrink-0 disabled:opacity-50 cursor-pointer"
+              >
+                {walletLoading ? "Searching..." : "Search"}
+              </button>
+            </form>
+          </div>
+        </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* ==================== VIEW -2: LIVE WHALE & LIQUIDATION TAPE ==================== */}
-        {mainView === "whales" && (
-          <WhaleTapeView onInspectAccount={inspectAccount} network={network} />
-        )}
+        {/* Main Content */}
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-6 space-y-6 min-w-0">
+          {/* ==================== VIEW -4: L3 ORDERBOOK X-RAY & TP/SL RADAR ==================== */}
+          {mainView === "orderbook-xray" && (
+            <OrderbookXRayView
+              onInspectAccount={inspectAccount}
+              network={network}
+            />
+          )}
+
+          {/* ==================== VIEW -3: SMART MONEY CONSENSUS & REKT HALL OF FAME ==================== */}
+          {mainView === "smart-money" && (
+            <SmartMoneyView onInspectAccount={inspectAccount} network={network} />
+          )}
+
+          {/* ==================== VIEW -2: LIVE WHALE & LIQUIDATION TAPE ==================== */}
+          {mainView === "whales" && (
+            <WhaleTapeView onInspectAccount={inspectAccount} network={network} />
+          )}
 
         {/* ==================== VIEW -1: SAFE EXECUTION MONITOR ==================== */}
         {mainView === "execution" && (
@@ -879,7 +919,7 @@ export default function RealStatsPage() {
         {mainView === "exchange" && !switchingNetwork && exchange && (
           <div className="space-y-6">
             {/* Global Protocol KPI Cards (6 Cards) */}
-            <section className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {/* 1. TVL & Vault Capacity */}
               <div className="bg-[#0C0D16] border border-[#222536] rounded-xl p-4">
                 <div className="flex items-center justify-between text-xs text-[#8B8D9C] mb-1.5">
@@ -1957,7 +1997,7 @@ export default function RealStatsPage() {
             </section>
 
             {/* Primary KPI Cards (8 Cards in 2x4 Grid) */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               {/* 1. Account Equity */}
               <div className="bg-[#0C0D16] border border-[#222536] rounded-xl p-4">
                 <div className="flex items-center justify-between text-xs text-[#8B8D9C] mb-1.5">
@@ -2242,6 +2282,17 @@ export default function RealStatsPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab("orders")}
+                  className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
+                    activeTab === "orders"
+                      ? "border-[#356BF8] text-white"
+                      : "border-transparent text-[#8B8D9C] hover:text-[#DFE0E7]"
+                  }`}
+                >
+                  Open Orders & TP/SL ({data.openOrders?.length || 0})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab("history")}
                   className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
                     activeTab === "history"
@@ -2366,6 +2417,133 @@ export default function RealStatsPage() {
                               >
                                 {pos.unrealisedPnl >= 0 ? "+" : ""}
                                 {formatUSD(pos.unrealisedPnl)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 1B: Open Orders & Conditional TP/SL */}
+              {activeTab === "orders" && (
+                <div className="overflow-x-auto">
+                  {!data.openOrders || data.openOrders.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-[#8B8D9C]">
+                      No active resting limit orders or conditional TP/SL triggers for this account.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs min-w-[700px]">
+                      <thead>
+                        <tr className="border-b border-[#1C1E2A] text-[#8B8D9C] bg-[#090A12]">
+                          <th className="py-3 px-4 font-medium">Market</th>
+                          <th className="py-3 px-4 font-medium">Type</th>
+                          <th className="py-3 px-4 font-medium">Side</th>
+                          <th className="py-3 px-4 font-medium">Price / Trigger</th>
+                          <th className="py-3 px-4 font-medium">Distance</th>
+                          <th className="py-3 px-4 font-medium">Size / Value</th>
+                          <th className="py-3 px-4 font-medium">Flags</th>
+                          <th className="py-3 px-4 font-medium text-right">Placed</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1A1C29]">
+                        {data.openOrders.map((ord) => {
+                          const distPct =
+                            ord.markPrice > 0 && ord.price > 0
+                              ? ((ord.price - ord.markPrice) / ord.markPrice) * 100
+                              : null;
+                          const kindCls =
+                            ord.orderKind === "SL"
+                              ? "bg-[#F6B51E]/15 text-[#FFD268] border border-[#F6B51E]/35"
+                              : ord.orderKind === "TP"
+                              ? "bg-[#356BF8]/15 text-[#7CA4FF] border border-[#356BF8]/35"
+                              : ord.orderKind === "Trigger"
+                              ? "bg-[#1A1D2D] text-[#DFE0E7] border border-[#2C314A]"
+                              : "bg-[#181B2A] text-[#B8BCCF] border border-[#282D44]";
+                          return (
+                            <tr
+                              key={ord.id}
+                              className="hover:bg-[#12141F] transition"
+                            >
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2">
+                                  <TokenIcon symbol={ord.underlying} size={18} />
+                                  <span className="font-semibold text-white">
+                                    {ord.symbol}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold mono ${kindCls}`}
+                                >
+                                  {ord.orderKind === "SL"
+                                    ? "STOP-LOSS"
+                                    : ord.orderKind === "TP"
+                                    ? "TAKE-PROFIT"
+                                    : ord.orderKind.toUpperCase()}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                    ord.side === "Buy"
+                                      ? "bg-[#25E58D]/15 text-[#25E58D]"
+                                      : "bg-[#FF2B54]/15 text-[#FF2B54]"
+                                  }`}
+                                >
+                                  {ord.side}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 mono font-semibold text-white">
+                                {formatPrice(ord.price)}
+                              </td>
+                              <td
+                                className={`py-3 px-4 mono ${
+                                  distPct === null
+                                    ? "text-[#8B8D9C]"
+                                    : distPct >= 0
+                                    ? "text-[#25E58D]"
+                                    : "text-[#FF5B79]"
+                                }`}
+                              >
+                                {distPct !== null
+                                  ? `${distPct >= 0 ? "+" : ""}${distPct.toFixed(2)}%`
+                                  : "-"}
+                              </td>
+                              <td className="py-3 px-4 mono text-white">
+                                {ord.orderValue > 0
+                                  ? formatUSD(ord.orderValue)
+                                  : ord.remainingQty > 0
+                                  ? `${ord.remainingQty} ${ord.underlying}`
+                                  : "-"}
+                                {ord.positionPct !== null && (
+                                  <span className="ml-1.5 text-[10px] text-[#8B8D9C]">
+                                    ({ord.positionPct.toFixed(0)}% pos)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 mono text-[10px] space-x-1">
+                                {ord.reduceOnly && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#F6B51E]/15 text-[#FFD268]">
+                                    Reduce-Only
+                                  </span>
+                                )}
+                                {ord.postOnly && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#356BF8]/15 text-[#7CA4FF]">
+                                    Post-Only
+                                  </span>
+                                )}
+                                {ord.referencePrice && (
+                                  <span className="text-[#8B8D9C]">
+                                    {ord.referencePrice}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 mono text-right text-[#8B8D9C]">
+                                {ord.createdAtMs ? formatTime(ord.createdAtMs) : "-"}
                               </td>
                             </tr>
                           );
@@ -2823,15 +3001,13 @@ export default function RealStatsPage() {
       </main>
 
       {/* REAL Ecosystem Community Footer */}
-      <footer className="border-t border-[#181B28] bg-[#070810] mt-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#8B8D9C]">
+      <footer className="border-t border-[#181B28] bg-[#070810] mt-10 pb-16 md:pb-0">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#8B8D9C]">
           <div className="flex items-center gap-2.5">
             <RealEmblemMark size={15} className="text-[#DFE0E7]" />
             <span className="font-semibold text-[#DFE0E7]">
               REAL Community Analytics
             </span>
-            <span className="text-[#3A3E57]">•</span>
-            <span>Live {netCfg.shortLabel} Telemetry</span>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
@@ -2852,12 +3028,13 @@ export default function RealStatsPage() {
                 rel="noopener noreferrer"
                 className="hover:text-white transition"
               >
-                {link.label} ↗
+                {link.label}
               </a>
             ))}
           </div>
         </div>
       </footer>
+      </div>
     </div>
   );
 }

@@ -32,7 +32,9 @@ export const metadata: Metadata = {
       "Real-time REAL Mainnet & Testnet analytics: global TVL, volume leaderboard, wallet portfolio lookup, liquidation heatmap, safe execution slippage monitor, and live whale tape.",
   },
   icons: {
-    icon: "/favicon.ico",
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
   },
 };
 

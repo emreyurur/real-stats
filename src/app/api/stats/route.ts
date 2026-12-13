@@ -392,16 +392,41 @@ export async function GET(request: NextRequest) {
 
   const accountId = account.id;
 
-  const [fillsRes, livePosRes, histPosRes, depositsRes, withdrawalsRes, fundingRes, liqRes] =
-    await Promise.all([
-      fetchJson<{ data?: any[] }>(`${baseUrl}/accounts/${encodeURIComponent(accountId)}/fills?p[s]=1000`),
-      fetchJson<{ data?: any[] }>(`${baseUrl}/positions/live?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
-      fetchJson<{ data?: any[] }>(`${baseUrl}/positions/historic?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
-      fetchJson<{ data?: any[] }>(`${baseUrl}/deposits?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
-      fetchJson<{ data?: any[] }>(`${baseUrl}/withdrawals?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
-      fetchJson<{ data?: any[] }>(`${baseUrl}/funding-payments?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
-      fetchJson<{ data?: any[] }>(`${baseUrl}/liquidations?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`),
-    ]);
+  const [
+    fillsRes,
+    livePosRes,
+    histPosRes,
+    depositsRes,
+    withdrawalsRes,
+    fundingRes,
+    liqRes,
+    ordersRes,
+  ] = await Promise.all([
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/accounts/${encodeURIComponent(accountId)}/fills?p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/positions/live?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/positions/historic?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/deposits?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/withdrawals?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/funding-payments?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/liquidations?f[account_ids]=${encodeURIComponent(accountId)}&p[s]=1000`
+    ),
+    fetchJson<{ data?: any[] }>(
+      `${baseUrl}/accounts/${encodeURIComponent(accountId)}/orders?p[s]=200`
+    ),
+  ]);
 
   const fills = Array.isArray(fillsRes) ? fillsRes : fillsRes?.data || [];
   const livePositions = Array.isArray(livePosRes) ? livePosRes : livePosRes?.data || [];
@@ -410,6 +435,77 @@ export async function GET(request: NextRequest) {
   const withdrawals = Array.isArray(withdrawalsRes) ? withdrawalsRes : withdrawalsRes?.data || [];
   const fundingPayments = Array.isArray(fundingRes) ? fundingRes : fundingRes?.data || [];
   const liquidations = Array.isArray(liqRes) ? liqRes : liqRes?.data || [];
+  const rawOrders = Array.isArray(ordersRes) ? ordersRes : ordersRes?.data || [];
+
+  const openOrders = rawOrders
+    .filter((o) => {
+      const st = String(o?.status || "");
+      return st === "Active" || st === "Pending";
+    })
+    .map((o) => {
+      const mInfo = marketMap[o.market_id] || KNOWN_MARKETS[o.market_id] || {
+        symbol: "UNKNOWN",
+        underlying: "USDT",
+        markPrice: 0,
+      };
+      const isConditional = Boolean(o.conditional && typeof o.conditional === "object");
+      const cid = String(o.client_order_id || "").toUpperCase();
+      const side: "Buy" | "Sell" = o.side === "Sell" ? "Sell" : "Buy";
+      const reduceOnly = Boolean(o.reduce_only);
+      const triggerCond = String(o.conditional?.trigger_condition || "");
+
+      let orderKind: "Limit" | "SL" | "TP" | "Trigger" = "Limit";
+      if (isConditional) {
+        if (cid.startsWith("SL-") || cid.startsWith("SL_")) orderKind = "SL";
+        else if (cid.startsWith("TP-") || cid.startsWith("TP_")) orderKind = "TP";
+        else if (reduceOnly && side === "Sell" && triggerCond === "FallsBelow") orderKind = "SL";
+        else if (reduceOnly && side === "Sell" && triggerCond === "RisesAbove") orderKind = "TP";
+        else if (reduceOnly && side === "Buy" && triggerCond === "RisesAbove") orderKind = "SL";
+        else if (reduceOnly && side === "Buy" && triggerCond === "FallsBelow") orderKind = "TP";
+        else orderKind = "Trigger";
+      }
+
+      const price = isConditional
+        ? parseFloat(o.conditional?.trigger_price || o.price || "0") || 0
+        : parseFloat(o.price || "0") || 0;
+      const remainingQty = parseFloat(o.remaining_quantity || o.quantity || "0") || 0;
+      const condQty = parseFloat(o.conditional?.quantity || "0") || 0;
+      const qtyType = String(o.conditional?.quantity_type || "");
+      const positionPct =
+        isConditional && qtyType === "PercentageOfPositionAtTrigger" && condQty > 0
+          ? Math.min(100, condQty * 100)
+          : null;
+
+      let orderValue = parseFloat(o.order_value || "0") || (price > 0 && remainingQty > 0 ? price * remainingQty : 0);
+      if (orderValue <= 0 && positionPct !== null) {
+        const matchingPos = livePositions.find((p) => p.market_id === o.market_id);
+        const posSize = parseFloat(matchingPos?.size || "0") || 0;
+        if (posSize > 0 && price > 0) {
+          orderValue = posSize * (positionPct / 100) * price;
+        }
+      }
+
+      return {
+        id: String(o.id),
+        marketId: o.market_id,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        side,
+        orderKind,
+        status: String(o.status || "Active"),
+        price,
+        markPrice: mInfo.markPrice || 0,
+        remainingQty,
+        orderValue,
+        positionPct,
+        reduceOnly,
+        postOnly: Boolean(o.post_only),
+        triggerCondition: triggerCond,
+        referencePrice: String(o.conditional?.reference_price || ""),
+        createdAtMs: Number(o.created_at_ms || o.updated_at_ms || 0),
+      };
+    })
+    .sort((a, b) => b.createdAtMs - a.createdAtMs);
 
   let totalVolume = 0;
   let makerVolume = 0;
@@ -740,6 +836,7 @@ export async function GET(request: NextRequest) {
         updatedAtMs: fp.updated_at_ms,
       };
     }),
+    openOrders,
     exchange: exchangePayload,
   });
 }

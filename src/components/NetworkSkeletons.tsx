@@ -6,7 +6,7 @@ export function ExchangeStatsSkeleton() {
   return (
     <div className="space-y-6 animate-pulse">
       {/* 6 KPI Skeleton Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {Array.from({ length: 6 }).map((_, i) => (
           <div
             key={i}
@@ -73,7 +73,7 @@ export function PortfolioSkeleton() {
       </section>
 
       {/* 6 Portfolio KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {Array.from({ length: 6 }).map((_, i) => (
           <div
             key={i}
@@ -158,6 +158,64 @@ export function WhaleTapeSkeleton() {
               />
             ))}
           </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function SmartMoneySkeleton() {
+  return (
+    <div className="space-y-5 animate-pulse">
+      {/* Top Control Header */}
+      <section className="bg-[#0C0D16] border border-[#222536] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-2">
+          <div className="h-5 w-64 bg-[#1E2235] rounded" />
+          <div className="h-3 w-80 max-w-full bg-[#151826] rounded" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div className="h-8 w-40 bg-[#181B2A] rounded-lg" />
+          <div className="h-8 w-36 bg-[#181B2A] rounded-lg" />
+        </div>
+      </section>
+
+      {/* 4 KPI Cards */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div
+            key={i}
+            className="bg-[#0C0D16] border border-[#222536] rounded-xl p-4 space-y-2.5"
+          >
+            <div className="h-3 w-28 bg-[#181B2A] rounded" />
+            <div className="h-7 w-28 bg-[#1E2235] rounded" />
+            <div className="h-2 w-full bg-[#151826] rounded-full" />
+          </div>
+        ))}
+      </section>
+
+      {/* Chart + Market Heatmap Cards */}
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div className="xl:col-span-5 bg-[#0C0D16] border border-[#222536] rounded-xl p-4 space-y-3">
+          <div className="h-4 w-44 bg-[#1E2235] rounded" />
+          <div className="h-64 w-full bg-[#111320] rounded-lg" />
+        </div>
+        <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="bg-[#0C0D16] border border-[#222536] rounded-xl p-4 space-y-3"
+            >
+              <div className="flex justify-between">
+                <div className="h-4 w-24 bg-[#1E2235] rounded" />
+                <div className="h-4 w-20 bg-[#181B2A] rounded" />
+              </div>
+              <div className="h-2 w-full bg-[#181B2A] rounded-full" />
+              <div className="flex justify-between">
+                <div className="h-3 w-20 bg-[#151826] rounded" />
+                <div className="h-3 w-20 bg-[#151826] rounded" />
+              </div>
+            </div>
+          ))}
         </div>
       </section>
     </div>

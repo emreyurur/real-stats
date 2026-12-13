@@ -758,7 +758,7 @@ export default function LiquidationSniperView({
 
       {/* Key Liquidation Magnet KPI Cards (Skeleton during transition, Live Data when loaded) */}
       {loading || !sm ? (
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
@@ -777,7 +777,7 @@ export default function LiquidationSniperView({
           ))}
         </section>
       ) : (
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* 1. Mark Price */}
           <div className="bg-[#0C0D16] border border-[#222536] rounded-xl p-4">
             <div className="flex items-center justify-between text-xs text-[#8B8D9C] mb-1">
