@@ -16,6 +16,16 @@ function formatUSD(v: number): string {
   return `$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
+function formatSignedUSD(v: number): string {
+  const str = Math.abs(v).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (v > 0) return `+$${str}`;
+  if (v < 0) return `-$${str}`;
+  return `$${str}`;
+}
+
 function formatPrice(v: number): string {
   if (!v || v <= 0) return "-";
   if (v >= 1000) return `$${v.toLocaleString("en-US", { maximumFractionDigits: 1 })}`;
@@ -404,20 +414,73 @@ export default function FollowingAlertsDrawer({
                                 Currently flat • Watching every 6s for new opens
                               </div>
                             ) : (
-                              <div className="flex flex-wrap gap-1.5">
-                                {tPositions.map((pos) => (
-                                  <span
-                                    key={pos.key}
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold mono border ${
-                                      pos.direction === "Long"
-                                        ? "bg-[#25E58D]/10 text-[#25E58D] border-[#25E58D]/25"
-                                        : "bg-[#FF2B54]/10 text-[#FF5B79] border-[#FF2B54]/25"
-                                    }`}
-                                  >
-                                    {pos.underlying} {pos.direction.toUpperCase()}{" "}
-                                    {formatUSD(pos.notionalValue)}
-                                  </span>
-                                ))}
+                              <div className="space-y-2">
+                                {tPositions.map((pos) => {
+                                  const meta = getTokenMeta(pos.underlying);
+                                  const isLong = pos.direction === "Long";
+                                  const pnlPos = pos.unrealisedPnl >= 0;
+                                  return (
+                                    <div
+                                      key={pos.key}
+                                      className="bg-[#080912] border border-[#1B1F32] rounded-lg p-2.5 space-y-2"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <img
+                                            src={meta.logo}
+                                            alt={meta.symbol}
+                                            className="w-4 h-4 rounded-full shrink-0"
+                                          />
+                                          <span className="text-[11px] font-bold text-white truncate">
+                                            {pos.symbol}
+                                          </span>
+                                          <span
+                                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold mono ${
+                                              isLong
+                                                ? "bg-[#25E58D]/15 text-[#25E58D]"
+                                                : "bg-[#FF2B54]/15 text-[#FF5B79]"
+                                            }`}
+                                          >
+                                            {pos.direction.toUpperCase()}
+                                          </span>
+                                          <span className="text-[11px] mono font-semibold text-[#DFE0E7]">
+                                            {formatUSD(pos.notionalValue)}
+                                          </span>
+                                        </div>
+                                        <span
+                                          className={`text-[11px] mono font-bold shrink-0 ${
+                                            pnlPos ? "text-[#25E58D]" : "text-[#FF5B79]"
+                                          }`}
+                                        >
+                                          {formatSignedUSD(pos.unrealisedPnl)}
+                                        </span>
+                                      </div>
+
+                                      <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-[#151827] text-[10px] mono">
+                                        <div>
+                                          <span className="text-[#676A7C] block">Entry</span>
+                                          <span className="text-[#DFE0E7] font-medium">
+                                            {formatPrice(pos.entryPrice)}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <span className="text-[#676A7C] block">Mark</span>
+                                          <span className="text-[#DFE0E7] font-medium">
+                                            {formatPrice(pos.markPrice)}
+                                          </span>
+                                        </div>
+                                        <div className="text-right">
+                                          <span className="text-[#676A7C] block">Liq Price</span>
+                                          <span className="text-[#F6B51E] font-semibold">
+                                            {pos.liqPrice > 0
+                                              ? formatPrice(pos.liqPrice)
+                                              : "—"}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
