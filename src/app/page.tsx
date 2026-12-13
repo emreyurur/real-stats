@@ -1756,11 +1756,15 @@ export default function RealStatsPage() {
                         <th className="py-3 px-4 font-medium text-right">
                           Unrealised PnL
                         </th>
+                        <th className="py-3 px-4 font-medium text-right">Alerts</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1A1C29]">
                       {exchange.whalePositions.map((pos, i) => {
                         const isLong = pos.direction === "Long";
+                        const followed = Boolean(
+                          pos.accountId && isFollowingTrader(pos.accountId)
+                        );
                         return (
                           <tr key={i} className="hover:bg-[#12141F] transition">
                             <td className="py-2.5 px-4">
@@ -1818,6 +1822,27 @@ export default function RealStatsPage() {
                               {pos.unrealisedPnl >= 0 ? "+" : ""}
                               {formatUSD(pos.unrealisedPnl)}
                             </td>
+                            <td className="py-2.5 px-4 text-right">
+                              {pos.accountId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleFollow({
+                                      accountId: pos.accountId!,
+                                      address: "",
+                                      label: `${pos.underlying} Whale`,
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                                    followed
+                                      ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                                      : "bg-[#141828] text-[#DFE0E7] border-[#282E4A] hover:border-[#356BF8] hover:text-white"
+                                  }`}
+                                >
+                                  {followed ? "Following" : "+ Follow"}
+                                </button>
+                              )}
+                            </td>
                           </tr>
                         );
                       })}
@@ -1841,10 +1866,13 @@ export default function RealStatsPage() {
                         <th className="py-3 px-4 font-medium text-right">
                           Total PnL
                         </th>
+                        <th className="py-3 px-4 font-medium text-right">Alerts</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1A1C29]">
-                      {exchange.topTraders.map((t, i) => (
+                      {exchange.topTraders.map((t, i) => {
+                        const followed = isFollowingTrader(t.id);
+                        return (
                         <tr key={t.id} className="hover:bg-[#12141F] transition">
                           <td className="py-2.5 px-4 mono font-bold text-[#DFE0E7]">
                             #{i + 1}
@@ -1900,8 +1928,28 @@ export default function RealStatsPage() {
                             {t.totalPnl >= 0 ? "+" : ""}
                             {formatUSD(t.totalPnl)}
                           </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleToggleFollow({
+                                  accountId: t.id,
+                                  address: t.address,
+                                  label: `Top PnL #${i + 1}`,
+                                })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                                followed
+                                  ? "bg-[#25E58D]/15 text-[#25E58D] border-[#25E58D]/35"
+                                  : "bg-[#141828] text-[#DFE0E7] border-[#282E4A] hover:border-[#356BF8] hover:text-white"
+                              }`}
+                            >
+                              {followed ? "Following" : "+ Follow"}
+                            </button>
+                          </td>
                         </tr>
-                      ))}
+                      );
+                      })}
                     </tbody>
                   </table>
                 </div>
