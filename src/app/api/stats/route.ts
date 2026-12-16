@@ -702,6 +702,266 @@ export async function GET(request: NextRequest) {
     ? Math.max(0, prevRankEntry.totalVolume - totalVolume)
     : 0;
 
+  // Build exact Portfolio Trading Journal & PnL X-Ray from closed positions
+  const chronoHistoric = [...historicPositions].sort(
+    (a, b) =>
+      Number(a.updated_at_ms || a.created_at_ms || 0) -
+      Number(b.updated_at_ms || b.created_at_ms || 0)
+  );
+
+  let jGrossTradePnl = 0;
+  let jTradeFees = 0; // signed (negative = fee paid)
+  let jFundingPnl = 0;
+  let jLiqTransfer = 0;
+  let jNetClosedPnl = 0;
+
+  let grossWinsSum = 0;
+  let grossLossesSum = 0; // positive magnitude
+  let jWins = 0;
+  let jLosses = 0;
+  let jBreakeven = 0;
+
+  let longCount = 0;
+  let longWins = 0;
+  let longPnl = 0;
+  let shortCount = 0;
+  let shortWins = 0;
+  let shortPnl = 0;
+
+  let totalHoldDurationMs = 0;
+  let holdDurationCount = 0;
+
+  let curStreak = 0; // positive = win streak, negative = loss streak
+  let maxWinStreak = 0;
+  let maxLossStreak = 0;
+
+  let bestTrade: { pnl: number; symbol: string; direction: string; ts: number } | null = null;
+  let worstTrade: { pnl: number; symbol: string; direction: string; ts: number } | null = null;
+
+  let runningNet = 0;
+  let runningGross = 0;
+  let runningFees = 0;
+  let peakNet = 0;
+  let maxDrawdownUsd = 0;
+
+  const rawCurve: {
+    ts: number;
+    symbol: string;
+    underlying: string;
+    direction: string;
+    tradeNetPnl: number;
+    tradeGrossPnl: number;
+    tradeFee: number;
+    cumNetPnl: number;
+    cumGrossPnl: number;
+    cumFees: number;
+    drawdown: number;
+  }[] = [];
+
+  const journalByMarketMap: Record<
+    string,
+    {
+      marketId: string;
+      symbol: string;
+      underlying: string;
+      tradesCount: number;
+      winsCount: number;
+      lossesCount: number;
+      winRatePct: number;
+      grossTradePnl: number;
+      fees: number;
+      funding: number;
+      liquidationTransfer: number;
+      netPnl: number;
+      turnover: number;
+    }
+  > = {};
+
+  for (const p of chronoHistoric) {
+    const mId = p.market_id || "unknown";
+    const mInfo = marketMap[mId] || KNOWN_MARKETS[mId] || {
+      symbol: "UNKNOWN",
+      underlying: "USDT",
+    };
+
+    const net = parseFloat(p.realised_pnl || "0") || 0;
+    const attr = p.realised_pnl_attribution;
+    const hasAttr = attr && typeof attr === "object";
+    const tradePnl = hasAttr ? parseFloat(attr.trade_pnl || "0") || 0 : net;
+    const tradeFee = hasAttr ? parseFloat(attr.trade_fee || "0") || 0 : 0;
+    const funding = hasAttr ? parseFloat(attr.funding_payments || "0") || 0 : 0;
+    const liqTrans = hasAttr
+      ? parseFloat(attr.liquidation_collateral_transfer || "0") || 0
+      : 0;
+    const turnover = parseFloat(p.traded_turnover || "0") || 0;
+    const createdMs = Number(p.created_at_ms || 0);
+    const updatedMs = Number(p.updated_at_ms || createdMs || 0);
+    const dir = p.direction === "Short" ? "Short" : "Long";
+
+    jGrossTradePnl += tradePnl;
+    jTradeFees += tradeFee;
+    jFundingPnl += funding;
+    jLiqTransfer += liqTrans;
+    jNetClosedPnl += net;
+
+    if (net > 0.005) {
+      jWins += 1;
+      grossWinsSum += net;
+      curStreak = curStreak >= 0 ? curStreak + 1 : 1;
+      if (curStreak > maxWinStreak) maxWinStreak = curStreak;
+    } else if (net < -0.005) {
+      jLosses += 1;
+      grossLossesSum += Math.abs(net);
+      curStreak = curStreak <= 0 ? curStreak - 1 : -1;
+      if (Math.abs(curStreak) > maxLossStreak) maxLossStreak = Math.abs(curStreak);
+    } else {
+      jBreakeven += 1;
+    }
+
+    if (dir === "Long") {
+      longCount += 1;
+      longPnl += net;
+      if (net > 0.005) longWins += 1;
+    } else {
+      shortCount += 1;
+      shortPnl += net;
+      if (net > 0.005) shortWins += 1;
+    }
+
+    if (createdMs > 0 && updatedMs > createdMs) {
+      totalHoldDurationMs += updatedMs - createdMs;
+      holdDurationCount += 1;
+    }
+
+    if (!bestTrade || net > bestTrade.pnl) {
+      bestTrade = { pnl: net, symbol: mInfo.symbol, direction: dir, ts: updatedMs };
+    }
+    if (!worstTrade || net < worstTrade.pnl) {
+      worstTrade = { pnl: net, symbol: mInfo.symbol, direction: dir, ts: updatedMs };
+    }
+
+    runningNet += net;
+    runningGross += tradePnl;
+    runningFees += tradeFee;
+    if (runningNet > peakNet) peakNet = runningNet;
+    const dd = peakNet - runningNet;
+    if (dd > maxDrawdownUsd) maxDrawdownUsd = dd;
+
+    rawCurve.push({
+      ts: updatedMs,
+      symbol: mInfo.symbol,
+      underlying: mInfo.underlying,
+      direction: dir,
+      tradeNetPnl: net,
+      tradeGrossPnl: tradePnl,
+      tradeFee,
+      cumNetPnl: runningNet,
+      cumGrossPnl: runningGross,
+      cumFees: runningFees,
+      drawdown: dd,
+    });
+
+    if (!journalByMarketMap[mId]) {
+      journalByMarketMap[mId] = {
+        marketId: mId,
+        symbol: mInfo.symbol,
+        underlying: mInfo.underlying,
+        tradesCount: 0,
+        winsCount: 0,
+        lossesCount: 0,
+        winRatePct: 0,
+        grossTradePnl: 0,
+        fees: 0,
+        funding: 0,
+        liquidationTransfer: 0,
+        netPnl: 0,
+        turnover: 0,
+      };
+    }
+    const jm = journalByMarketMap[mId];
+    jm.tradesCount += 1;
+    if (net > 0.005) jm.winsCount += 1;
+    else if (net < -0.005) jm.lossesCount += 1;
+    jm.grossTradePnl += tradePnl;
+    jm.fees += tradeFee;
+    jm.funding += funding;
+    jm.liquidationTransfer += liqTrans;
+    jm.netPnl += net;
+    jm.turnover += turnover;
+  }
+
+  // Downsample curve cleanly if > 250 closed trades so payload & ECharts remain super fast
+  let equityCurve = rawCurve;
+  if (rawCurve.length > 250) {
+    const step = Math.ceil(rawCurve.length / 250);
+    equityCurve = rawCurve.filter(
+      (_, idx) => idx === 0 || idx === rawCurve.length - 1 || idx % step === 0
+    );
+  }
+
+  const journalByMarket = Object.values(journalByMarketMap)
+    .map((m) => ({
+      ...m,
+      winRatePct:
+        m.winsCount + m.lossesCount > 0
+          ? (m.winsCount / (m.winsCount + m.lossesCount)) * 100
+          : 0,
+    }))
+    .sort((a, b) => b.netPnl - a.netPnl);
+
+  const decidedTrades = jWins + jLosses;
+  const avgWinUsd = jWins > 0 ? grossWinsSum / jWins : 0;
+  const avgLossUsd = jLosses > 0 ? -(grossLossesSum / jLosses) : 0;
+  const profitFactor =
+    grossLossesSum > 0 ? grossWinsSum / grossLossesSum : grossWinsSum > 0 ? 999 : 0;
+  const payoffRatio =
+    Math.abs(avgLossUsd) > 0 ? avgWinUsd / Math.abs(avgLossUsd) : avgWinUsd > 0 ? 999 : 0;
+  const expectancyUsd =
+    decidedTrades > 0 ? (grossWinsSum - grossLossesSum) / decidedTrades : 0;
+
+  const journalPayload = {
+    totalClosedTrades: chronoHistoric.length,
+    attribution: {
+      grossTradePnl: jGrossTradePnl,
+      tradeFees: jTradeFees,
+      fundingPnl: jFundingPnl,
+      liquidationTransfer: jLiqTransfer,
+      netRealisedPnl: jNetClosedPnl,
+      accountRealisedPnl: realisedPnl,
+      avgFeeBps:
+        totalVolume > 0 ? (Math.abs(jTradeFees || totalFees) / totalVolume) * 10_000 : 0,
+    },
+    metrics: {
+      wins: jWins,
+      losses: jLosses,
+      breakeven: jBreakeven,
+      winRatePct: decidedTrades > 0 ? (jWins / decidedTrades) * 100 : 0,
+      profitFactor,
+      avgWinUsd,
+      avgLossUsd,
+      payoffRatio,
+      expectancyUsd,
+      maxDrawdownUsd,
+      avgHoldDurationMs:
+        holdDurationCount > 0 ? totalHoldDurationMs / holdDurationCount : 0,
+      currentStreak: curStreak,
+      maxWinStreak,
+      maxLossStreak,
+      bestTrade,
+      worstTrade,
+      longCount,
+      longWins,
+      longWinRatePct: longCount > 0 ? (longWins / longCount) * 100 : 0,
+      longPnl,
+      shortCount,
+      shortWins,
+      shortWinRatePct: shortCount > 0 ? (shortWins / shortCount) * 100 : 0,
+      shortPnl,
+    },
+    equityCurve,
+    byMarket: journalByMarket,
+  };
+
   return NextResponse.json({
     found: true,
     account: {
@@ -842,6 +1102,7 @@ export async function GET(request: NextRequest) {
       };
     }),
     openOrders,
+    journal: journalPayload,
     exchange: exchangePayload,
   },
   {

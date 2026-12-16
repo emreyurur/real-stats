@@ -9,6 +9,9 @@ import WhaleTapeView from "@/components/WhaleTapeView";
 import SmartMoneyView from "@/components/SmartMoneyView";
 import OrderbookXRayView from "@/components/OrderbookXRayView";
 import FollowingAlertsDrawer from "@/components/FollowingAlertsDrawer";
+import PortfolioTradingJournal, {
+  PortfolioJournalData,
+} from "@/components/PortfolioTradingJournal";
 import type { TrackedPosition } from "@/app/api/alerts/positions/route";
 import {
   AlertSettings,
@@ -264,6 +267,7 @@ interface StatsResponse {
   deposits?: DepositItem[];
   fundingPayments?: FundingItem[];
   openOrders?: OpenOrderItem[];
+  journal?: PortfolioJournalData;
   exchange?: {
     tvl: number;
     maxTvl: number;
@@ -2674,6 +2678,14 @@ export default function RealStatsPage() {
                 </div>
               </div>
             </section>
+
+            {/* Portfolio Trading Journal & PnL X-Ray */}
+            {data?.journal && (
+              <PortfolioTradingJournal
+                journal={data.journal}
+                makerRatio={stats.makerRatio}
+              />
+            )}
 
             {/* Markets Volume Breakdown with Token Logos */}
             <section className="bg-[#0C0D16] border border-[#222536] rounded-2xl p-4 sm:p-5">
