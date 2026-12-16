@@ -94,7 +94,7 @@ function VenueIcon({
 }) {
   if (venue === "real") {
     return (
-      <RealEmblemMark size={size} className="text-[#25E58D] shrink-0" />
+      <RealEmblemMark size={size} className="text-white shrink-0" />
     );
   }
   return (
@@ -525,7 +525,7 @@ export default function FundingArbView({
 
         {/* Venue Live Status Pills */}
         <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#1B1E2E] text-[10.5px] mono">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#25E58D]/12 border border-[#25E58D]/30 text-[#25E58D] font-bold">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#161A2C] border border-[#323A5C] text-white font-bold">
             <VenueIcon venue="real" size={14} />
             <span>REAL ({data.markets.length})</span>
           </span>
