@@ -195,7 +195,7 @@ export default function FollowingAlertsDrawer({
     }
 
     setNotifHint(
-      'Check your browser prompt or click the bell icon in the address bar and choose "Allow" — this toggle will switch ON automatically.'
+      'Check your browser prompt or click the bell icon in the address bar and choose "Allow". This toggle will switch ON automatically.'
     );
     try {
       const perm = await Notification.requestPermission();

@@ -901,7 +901,7 @@ export default function WhaleTapeView({
                   No events match your current threshold ({formatCompactUSD(minNotionalUsd)})
                 </div>
                 <p className="text-xs text-[#8B8D9C]">
-                  Waiting for incoming whale trades, transfers or liquidations — or lower the Min Size filter.
+                  Waiting for incoming whale trades, transfers or liquidations, or lower the Min Size filter.
                 </p>
                 {minNotionalUsd > 0 && (
                   <button

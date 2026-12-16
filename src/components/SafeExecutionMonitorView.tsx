@@ -654,7 +654,7 @@ export default function SafeExecutionMonitorView({
       return {
         tone: "danger" as const,
         label: `Book Exhausted (${simResult.fillPct.toFixed(1)}% Fillable)`,
-        desc: `Visible ${simSide === "buy" ? "ask" : "bid"} liquidity is ${formatCompactUSD(simResult.filledUsd)}. Do NOT market execute — use Post-Only Limit or TWAP.`,
+        desc: `Visible ${simSide === "buy" ? "ask" : "bid"} liquidity is ${formatCompactUSD(simResult.filledUsd)}. Do NOT market execute; use Post-Only Limit or TWAP.`,
       };
     }
     if (simResult.slippageBps > 20) {

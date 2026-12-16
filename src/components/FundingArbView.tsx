@@ -452,19 +452,19 @@ export default function FundingArbView({
               </span>
             </div>
             <p className="text-xs text-[#8B8D9C] mt-1">
-              Live normalized funding comparison across REAL, Hyperliquid, Lighter, OKX, Binance, Bybit, dYdX v4 &amp; Aster — spot cheaper carry and delta-neutral yields.
+              Live normalized funding comparison across REAL, Hyperliquid, Lighter, OKX, Binance, Bybit, dYdX v4 &amp; Aster to spot cheaper carry and delta-neutral yields.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
             {/* Venue Type Filter */}
-            <div className="inline-flex items-center bg-[#070810] p-0.5 rounded-lg border border-[#222536]">
+            <div className="inline-flex items-center bg-[#070810] p-0.5 rounded-lg border border-[#222536] shrink-0">
               {(["ALL", "DEX", "CEX"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setVenueFilter(f)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                     venueFilter === f
                       ? "bg-[#191E32] text-white"
                       : "text-[#676A7C] hover:text-white"
@@ -476,7 +476,7 @@ export default function FundingArbView({
             </div>
 
             {/* Unit Switcher */}
-            <div className="inline-flex items-center bg-[#070810] p-0.5 rounded-lg border border-[#222536]">
+            <div className="inline-flex items-center bg-[#070810] p-0.5 rounded-lg border border-[#222536] shrink-0">
               {(
                 [
                   { id: "apr", label: "APR %" },
@@ -488,7 +488,7 @@ export default function FundingArbView({
                   key={u.id}
                   type="button"
                   onClick={() => setUnit(u.id)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold mono transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold mono transition cursor-pointer whitespace-nowrap ${
                     unit === u.id
                       ? "bg-[#F4F4F7] text-[#05060C]"
                       : "text-[#676A7C] hover:text-white"
@@ -503,9 +503,22 @@ export default function FundingArbView({
               type="button"
               onClick={() => loadData(true)}
               disabled={refreshing}
-              className="px-3 py-1.5 rounded-lg bg-[#131624] hover:bg-[#1B1F33] border border-[#262A40] text-xs font-semibold text-[#DFE0E7] transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              title="Refresh funding rates"
+              aria-label="Refresh funding rates"
+              className="w-8 h-8 rounded-lg bg-[#131624] hover:bg-[#1B1F33] border border-[#262A40] text-[#DFE0E7] hover:text-white flex items-center justify-center transition cursor-pointer disabled:opacity-50 shrink-0"
             >
-              {refreshing ? "Syncing..." : "Refresh"}
+              <svg
+                className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
             </button>
           </div>
         </div>
