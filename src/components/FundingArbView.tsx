@@ -5,6 +5,7 @@ import * as echarts from "echarts";
 import { getTokenMeta } from "@/lib/tokens";
 import { RealNetwork, getNetworkConfig } from "@/lib/network";
 import { SmartMoneySkeleton } from "@/components/NetworkSkeletons";
+import { RealEmblemMark } from "@/components/RealSplashLoader";
 import type {
   MarketFundingRow,
   VenueKey,
@@ -72,6 +73,40 @@ function rateCellTone(aprPct: number | null): string {
   if (aprPct >= 25) return "text-[#FF5B79] font-bold bg-[#FF2B54]/12";
   if (aprPct >= 12) return "text-[#FFD268] font-semibold bg-[#F6B51E]/8";
   return "text-[#DFE0E7]";
+}
+
+const VENUE_LOGOS: Record<VenueKey, string> = {
+  hyperliquid: "/tokens/hype.png",
+  lighter: "/tokens/lit.png",
+  okx: "/exchanges/okx.png",
+  binance: "/tokens/bnb.png",
+  bybit: "/exchanges/bybit.png",
+  dydx: "/exchanges/dydx.png",
+  aster: "/exchanges/aster.png",
+};
+
+function VenueIcon({
+  venue,
+  size = 15,
+}: {
+  venue: VenueKey | "real";
+  size?: number;
+}) {
+  if (venue === "real") {
+    return (
+      <RealEmblemMark size={size} className="text-[#25E58D] shrink-0" />
+    );
+  }
+  return (
+    <img
+      src={VENUE_LOGOS[venue]}
+      alt={venue}
+      width={size}
+      height={size}
+      className="rounded-full shrink-0 object-cover bg-[#131522] ring-1 ring-white/10"
+      style={{ width: size, height: size }}
+    />
+  );
 }
 
 function TokenBadge({ symbol, size = 18 }: { symbol: string; size?: number }) {
@@ -477,19 +512,21 @@ export default function FundingArbView({
 
         {/* Venue Live Status Pills */}
         <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#1B1E2E] text-[10.5px] mono">
-          <span className="px-2 py-0.5 rounded-md bg-[#25E58D]/12 border border-[#25E58D]/30 text-[#25E58D] font-bold">
-            REAL ({data.markets.length})
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#25E58D]/12 border border-[#25E58D]/30 text-[#25E58D] font-bold">
+            <VenueIcon venue="real" size={14} />
+            <span>REAL ({data.markets.length})</span>
           </span>
           {data.venuesMeta.map((v) => (
             <span
               key={v.key}
-              className={`px-2 py-0.5 rounded-md border ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border ${
                 v.online
                   ? "bg-[#0E111E] border-[#242942] text-[#DFE0E7]"
                   : "bg-[#090A12] border-[#1A1D2B] text-[#55596D]"
               }`}
             >
-              {v.label}{" "}
+              <VenueIcon venue={v.key} size={14} />
+              <span>{v.label}</span>
               <span className="text-[#676A7C]">
                 {v.online ? `(${v.marketsMatched})` : "(offline)"}
               </span>
@@ -588,12 +625,18 @@ export default function FundingArbView({
                   Market
                 </th>
                 <th className="py-3 px-3 font-bold text-white bg-[#12162A] border-x border-[#252C48]">
-                  REAL (Live)
+                  <div className="inline-flex items-center gap-1.5">
+                    <VenueIcon venue="real" size={14} />
+                    <span>REAL</span>
+                  </div>
                 </th>
                 <th className="py-3 px-3 font-medium">REAL 24h</th>
                 {visibleVenues.map((v) => (
                   <th key={v.key} className="py-3 px-2.5 font-medium text-right">
-                    <div>{v.shortLabel}</div>
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <VenueIcon venue={v.key} size={14} />
+                      <span>{v.shortLabel}</span>
+                    </div>
                     <div className="text-[9px] text-[#5B5F75] font-normal">
                       {v.kind}
                     </div>
@@ -1006,9 +1049,15 @@ export default function FundingArbView({
                   {op.strategy}
                 </div>
                 <div className="flex items-center justify-between text-[10.5px] mono text-[#8B8D9C]">
-                  <span>REAL: {formatRate(op.realApr, "apr")}</span>
-                  <span>
-                    {op.venueLabel}: {formatRate(op.venueApr, "apr")}
+                  <span className="inline-flex items-center gap-1">
+                    <VenueIcon venue="real" size={13} />
+                    <span>REAL: {formatRate(op.realApr, "apr")}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <VenueIcon venue={op.venue} size={13} />
+                    <span>
+                      {op.venueLabel}: {formatRate(op.venueApr, "apr")}
+                    </span>
                   </span>
                 </div>
               </button>
