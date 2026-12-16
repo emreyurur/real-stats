@@ -388,6 +388,11 @@ export async function GET(request: NextRequest) {
         createdAtMs: liq.created_at_ms,
       };
     }),
+  },
+  {
+    headers: {
+      "Cache-Control": "public, max-age=0, s-maxage=30, stale-while-revalidate=60",
+    },
   });
 }
 

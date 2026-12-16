@@ -166,8 +166,18 @@ export default function OrderbookXRayView({
   }, [network, loadData]);
 
   useEffect(() => {
-    const id = setInterval(() => loadData(false), 15_000);
-    return () => clearInterval(id);
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      loadData(false);
+    }, 25_000);
+    const onVisible = () => {
+      if (!document.hidden) loadData(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [loadData]);
 
   const selectedMarket: MarketXRayData | null = useMemo(() => {

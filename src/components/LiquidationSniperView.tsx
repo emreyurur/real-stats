@@ -193,9 +193,19 @@ export default function LiquidationSniperView({
     setSniperFilterMarket("ALL");
     fetchLiquidationMap(selectedSymbol, rangePct, network, false);
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       fetchLiquidationMap(selectedSymbol, rangePct, network, true);
-    }, 6000);
-    return () => clearInterval(interval);
+    }, 30_000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        fetchLiquidationMap(selectedSymbol, rangePct, network, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [selectedSymbol, rangePct, network, fetchLiquidationMap]);
 
   // 1. Render Apache ECharts Coinglass Liquidation Map

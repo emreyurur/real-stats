@@ -219,10 +219,20 @@ export default function SmartMoneyView({
     loadData(false);
   }, [network, loadData]);
 
-  // Auto-refresh every 45s
+  // Visibility-aware auto-refresh every 60s
   useEffect(() => {
-    const id = setInterval(() => loadData(false), 45_000);
-    return () => clearInterval(id);
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      loadData(false);
+    }, 60_000);
+    const onVisible = () => {
+      if (!document.hidden) loadData(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [loadData]);
 
   const activeCohort = useMemo(() => {

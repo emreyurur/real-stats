@@ -449,11 +449,15 @@ export async function GET(request: NextRequest) {
   const network = parseNetwork(request.nextUrl.searchParams.get("net"));
   const force = request.nextUrl.searchParams.get("refresh") === "1";
 
+  const cacheHeader = force
+    ? "no-store"
+    : "public, max-age=0, s-maxage=15, stale-while-revalidate=30";
+
   const cached = cacheByNetwork[network];
   if (!force && cached && Date.now() - cached.updatedAtMs < CACHE_TTL_MS) {
     return NextResponse.json(cached.payload, {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": cacheHeader },
     });
   }
 
@@ -465,7 +469,7 @@ export async function GET(request: NextRequest) {
     };
     return NextResponse.json(payload, {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": cacheHeader },
     });
   } catch (err: any) {
     return NextResponse.json(

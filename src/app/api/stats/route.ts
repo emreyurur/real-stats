@@ -375,7 +375,12 @@ export async function GET(request: NextRequest) {
         query: "",
         exchange: exchangePayload,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "public, max-age=0, s-maxage=30, stale-while-revalidate=60",
+        },
+      }
     );
   }
 
@@ -838,5 +843,10 @@ export async function GET(request: NextRequest) {
     }),
     openOrders,
     exchange: exchangePayload,
+  },
+  {
+    headers: {
+      "Cache-Control": "public, max-age=0, s-maxage=15, stale-while-revalidate=30",
+    },
   });
 }

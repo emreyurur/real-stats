@@ -289,7 +289,7 @@ export async function GET(request: NextRequest) {
     },
     {
       headers: {
-        "Cache-Control": "no-store, max-age=0",
+        "Cache-Control": "public, max-age=0, s-maxage=12, stale-while-revalidate=24",
       },
     }
   );

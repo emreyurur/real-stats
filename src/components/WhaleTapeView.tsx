@@ -316,8 +316,19 @@ export default function WhaleTapeView({
     addrMapRef.current = {};
 
     fetchRestSnapshot(network, true);
-    const id = setInterval(() => fetchRestSnapshot(network, false), 6000);
-    return () => clearInterval(id);
+    // Trades stream directly over native WebSocket; REST delta only syncs deposits/withdrawals/liqs
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchRestSnapshot(network, false);
+    }, 20_000);
+    const onVisible = () => {
+      if (!document.hidden) fetchRestSnapshot(network, false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [network, fetchRestSnapshot]);
 
   // Direct Native WebSocket Live Stream (Mainnet or Testnet)

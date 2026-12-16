@@ -517,13 +517,23 @@ export default function SafeExecutionMonitorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSymbol]);
 
-  // 2.5s Live Polling Loop
+  // Visibility-aware 5s Live Polling Loop (pauses when tab is hidden)
   useEffect(() => {
     if (!autoRefresh) return;
     const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       fetchExecutionData(selectedSymbol, network, false);
-    }, 2500);
-    return () => clearInterval(id);
+    }, 5000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        fetchExecutionData(selectedSymbol, network, false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [autoRefresh, selectedSymbol, network, fetchExecutionData]);
 
   const handleToggleBrowserNotif = async () => {

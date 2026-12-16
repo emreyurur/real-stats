@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { getTokenMeta } from "@/lib/tokens";
+import { KNOWN_MARKETS, getTokenMeta } from "@/lib/tokens";
 import { RealNetwork, getNetworkConfig, parseNetwork } from "@/lib/network";
 import LiquidationSniperView from "@/components/LiquidationSniperView";
 import SafeExecutionMonitorView from "@/components/SafeExecutionMonitorView";
@@ -393,6 +393,11 @@ export default function RealStatsPage() {
   const tickerRef = React.useRef<HTMLDivElement | null>(null);
   const isTickerHovered = React.useRef(false);
   const networkRef = React.useRef<RealNetwork>("mainnet");
+  const liveMarketsRef = React.useRef<MarketTicker[]>([]);
+
+  useEffect(() => {
+    liveMarketsRef.current = liveMarkets;
+  }, [liveMarkets]);
 
   const netCfg = getNetworkConfig(network);
 
@@ -593,7 +598,7 @@ export default function RealStatsPage() {
     return { ok: true, webhookMsg };
   }, [followedTraders, network, liveMarkets, alertSettings]);
 
-  // Global 6s live position watcher for followed traders on active network
+  // Global direct-CORS live position watcher (0 Vercel invocations; falls back to /api/alerts/positions on CORS error)
   useEffect(() => {
     const netFollowed = followedTraders.filter((t) => t.network === network);
     hasSeededTrackedPosRef.current = false;
@@ -605,26 +610,85 @@ export default function RealStatsPage() {
     }
 
     let cancelled = false;
+    const apiBase = getNetworkConfig(network).apiBase;
     const followedByAcc = new Map<string, FollowedTrader>();
     for (const t of netFollowed) {
       followedByAcc.set(t.accountId.toLowerCase(), t);
     }
     const accountParam = netFollowed.map((t) => t.accountId).join(",");
 
-    const pollPositions = async () => {
+    const fetchDirectPositions = async (): Promise<TrackedPosition[] | null> => {
       try {
         const res = await fetch(
-          `/api/alerts/positions?accounts=${encodeURIComponent(
+          `${apiBase}/positions/live?f[account_ids]=${encodeURIComponent(
             accountParam
-          )}&net=${network}`,
+          )}&p[s]=500`,
           { cache: "no-store" }
         );
-        if (!res.ok || cancelled) return;
+        if (!res.ok) return null;
         const json = await res.json();
-        if (cancelled) return;
-        const positions: TrackedPosition[] = Array.isArray(json?.positions)
-          ? json.positions
-          : [];
+        const rawPos = Array.isArray(json) ? json : json?.data || [];
+        const marketById = new Map(liveMarketsRef.current.map((m) => [m.id, m]));
+
+        return rawPos
+          .map((p: any) => {
+            const lm = marketById.get(p.market_id);
+            const known = KNOWN_MARKETS[p.market_id];
+            const symbol = lm?.symbol || known?.symbol || "UNKNOWN";
+            const underlying =
+              lm?.underlying || known?.underlying || symbol.split("-")[0];
+            const size = parseFloat(p.size || "0") || 0;
+            const markPrice =
+              parseFloat(p.live_values?.mark_price || "0") ||
+              lm?.markPrice ||
+              0;
+            const notionalValue =
+              parseFloat(p.live_values?.notional_value || "0") ||
+              size * markPrice;
+            return {
+              key: `${String(p.account_id).toLowerCase()}:${p.market_id}`,
+              accountId: String(p.account_id),
+              marketId: String(p.market_id),
+              symbol,
+              underlying,
+              direction: (p.direction === "Short" ? "Short" : "Long") as
+                | "Long"
+                | "Short",
+              size,
+              notionalValue,
+              entryPrice: parseFloat(p.average_entry_price || "0") || 0,
+              markPrice,
+              liqPrice:
+                parseFloat(p.live_values?.estimated_liquidation_price || "0") ||
+                0,
+              unrealisedPnl:
+                parseFloat(p.live_values?.unrealised_pnl || "0") || 0,
+              marginMode: String(p.current_margin_mode || "Cross"),
+              updatedAtMs: Number(p.updated_at_ms || p.created_at_ms || Date.now()),
+            };
+          })
+          .filter((p: TrackedPosition) => p.size > 0 && p.notionalValue > 0);
+      } catch {
+        return null;
+      }
+    };
+
+    const pollPositions = async () => {
+      try {
+        let positions = await fetchDirectPositions();
+        if (positions === null && !cancelled) {
+          // Fallback to Next.js API route only if direct CORS call fails
+          const res = await fetch(
+            `/api/alerts/positions?accounts=${encodeURIComponent(
+              accountParam
+            )}&net=${network}`,
+            { cache: "no-store" }
+          );
+          if (!res.ok || cancelled) return;
+          const json = await res.json();
+          positions = Array.isArray(json?.positions) ? json.positions : [];
+        }
+        if (cancelled || !positions) return;
         setFollowedLivePositions(positions);
 
         if (hasSeededTrackedPosRef.current) {
@@ -650,7 +714,7 @@ export default function RealStatsPage() {
     };
 
     pollPositions();
-    const id = setInterval(pollPositions, 6_000);
+    const id = setInterval(pollPositions, 8_000);
     return () => {
       cancelled = true;
       clearInterval(id);
@@ -850,8 +914,18 @@ export default function RealStatsPage() {
         // silent fallback
       }
     };
-    const interval = setInterval(updateTickers, 3000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      updateTickers();
+    }, 4000);
+    const onVisible = () => {
+      if (!document.hidden) updateTickers();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [network]);
 
   // 60fps continuous horizontal ticker slider

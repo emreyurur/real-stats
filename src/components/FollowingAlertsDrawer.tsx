@@ -478,7 +478,7 @@ export default function FollowingAlertsDrawer({
 
                             {tPositions.length === 0 ? (
                               <div className="text-[11px] text-[#676A7C] mono">
-                                Currently flat • Watching every 6s for new opens
+                                Currently flat • Watching live for new opens
                               </div>
                             ) : (
                               <div className="space-y-2">
@@ -563,7 +563,7 @@ export default function FollowingAlertsDrawer({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-[#8B8D9C]">
-                      Polls live positions every 6s while tab is open
+                      Direct live feed watches followed wallets automatically
                     </span>
                     {netAlerts.length > 0 && (
                       <button
