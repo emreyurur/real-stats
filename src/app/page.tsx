@@ -8,6 +8,7 @@ import SafeExecutionMonitorView from "@/components/SafeExecutionMonitorView";
 import WhaleTapeView from "@/components/WhaleTapeView";
 import SmartMoneyView from "@/components/SmartMoneyView";
 import OrderbookXRayView from "@/components/OrderbookXRayView";
+import FundingArbView from "@/components/FundingArbView";
 import FollowingAlertsDrawer from "@/components/FollowingAlertsDrawer";
 import PortfolioTradingJournal, {
   PortfolioJournalData,
@@ -1009,6 +1010,7 @@ export default function RealStatsPage() {
         network={network}
         onSwitchNetwork={handleSwitchNetwork}
         mobileOpen={mobileSidebarOpen}
+        onOpenMobile={() => setMobileSidebarOpen(true)}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         marketsCount={markets.length}
       />
@@ -1285,6 +1287,11 @@ export default function RealStatsPage() {
 
         {/* Main Content */}
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-6 space-y-6 min-w-0">
+          {/* ==================== VIEW -5: 8-VENUE FUNDING RATE & CARRY ARBITRAGE ==================== */}
+          {mainView === "funding-arb" && (
+            <FundingArbView network={network} />
+          )}
+
           {/* ==================== VIEW -4: L3 ORDERBOOK X-RAY & TP/SL RADAR ==================== */}
           {mainView === "orderbook-xray" && (
             <OrderbookXRayView

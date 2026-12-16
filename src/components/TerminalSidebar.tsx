@@ -6,6 +6,7 @@ import { RealEmblemMark } from "@/components/RealSplashLoader";
 
 export type MainView =
   | "exchange"
+  | "funding-arb"
   | "orderbook-xray"
   | "portfolio"
   | "liquidations"
@@ -28,6 +29,13 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: "Stats",
     group: "markets",
     subtitle: "Global TVL, 24h volume, OI skew & markets",
+  },
+  {
+    id: "funding-arb",
+    label: "Funding & Arb",
+    shortLabel: "Funding",
+    group: "markets",
+    subtitle: "8-venue funding rate matrix & carry arbitrage calculator",
   },
   {
     id: "orderbook-xray",
@@ -97,6 +105,23 @@ export function NavIcon({
           <path d="M11 11v6" />
           <path d="M15 7v10" />
           <path d="M19 10v7" />
+        </svg>
+      );
+    case "funding-arb":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M16 3l4 4-4 4" />
+          <path d="M20 7H4" />
+          <path d="M8 21l-4-4 4-4" />
+          <path d="M4 17h16" />
         </svg>
       );
     case "orderbook-xray":
@@ -206,6 +231,7 @@ interface TerminalSidebarProps {
   network: RealNetwork;
   onSwitchNetwork: (net: RealNetwork) => void;
   mobileOpen: boolean;
+  onOpenMobile: () => void;
   onCloseMobile: () => void;
   marketsCount: number;
 }
@@ -216,6 +242,7 @@ export default function TerminalSidebar({
   network,
   onSwitchNetwork,
   mobileOpen,
+  onOpenMobile,
   onCloseMobile,
   marketsCount,
 }: TerminalSidebarProps) {
@@ -442,13 +469,22 @@ export default function TerminalSidebar({
         </div>
       )}
 
-      {/* Mobile Compact Bottom Tab Bar (< md) */}
+      {/* Mobile Compact Bottom Tab Bar (< md): 5 primary tabs + Menu drawer trigger */}
       <nav
         aria-label="Mobile quick navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#070810]/95 backdrop-blur-md border-t border-[#1D2030] px-0.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#070810]/95 backdrop-blur-md border-t border-[#1D2030] px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
       >
-        <div className="grid grid-cols-7 gap-0.5">
-          {NAV_ITEMS.map((item) => {
+        <div className="grid grid-cols-6 gap-0.5">
+          {(
+            [
+              "exchange",
+              "funding-arb",
+              "orderbook-xray",
+              "smart-money",
+              "portfolio",
+            ] as MainView[]
+          ).map((id) => {
+            const item = NAV_ITEMS.find((n) => n.id === id)!;
             const active = mainView === item.id;
             return (
               <button
@@ -461,13 +497,40 @@ export default function TerminalSidebar({
                     : "text-[#6E7286] hover:text-[#DFE0E7]"
                 }`}
               >
-                <NavIcon id={item.id} className="w-3.5 h-3.5" />
-                <span className="text-[9px] font-semibold mt-0.5 leading-tight truncate max-w-full px-0.5">
+                <NavIcon id={item.id} className="w-4 h-4" />
+                <span className="text-[9.5px] font-semibold mt-0.5 leading-tight truncate max-w-full px-0.5">
                   {item.shortLabel}
                 </span>
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={onOpenMobile}
+            className={`flex flex-col items-center justify-center py-1 rounded-lg transition cursor-pointer ${
+              mainView === "liquidations" ||
+              mainView === "execution" ||
+              mainView === "whales"
+                ? "text-white bg-[#151828]"
+                : "text-[#6E7286] hover:text-[#DFE0E7]"
+            }`}
+          >
+            <svg
+              className="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+            >
+              <line x1="4" y1="7" x2="20" y2="7" />
+              <line x1="4" y1="12" x2="20" y2="12" />
+              <line x1="4" y1="17" x2="20" y2="17" />
+            </svg>
+            <span className="text-[9.5px] font-semibold mt-0.5 leading-tight">
+              More
+            </span>
+          </button>
         </div>
       </nav>
     </>
