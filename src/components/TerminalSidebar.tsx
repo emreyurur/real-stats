@@ -12,13 +12,15 @@ export type MainView =
   | "liquidations"
   | "execution"
   | "whales"
-  | "smart-money";
+  | "smart-money"
+  | "capital-flows"
+  | "protocol-health";
 
 export interface NavItemConfig {
   id: MainView;
   label: string;
   shortLabel: string;
-  group: "markets" | "intelligence";
+  group: "markets" | "intelligence" | "protocol";
   subtitle: string;
 }
 
@@ -78,6 +80,20 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: "Wallet",
     group: "intelligence",
     subtitle: "Wallet rank, maker ratio, PnL & history",
+  },
+  {
+    id: "capital-flows",
+    label: "Capital Flows",
+    shortLabel: "Flows",
+    group: "protocol",
+    subtitle: "Daily capital inflows, TVL growth & new wallet adoption",
+  },
+  {
+    id: "protocol-health",
+    label: "Protocol Health",
+    shortLabel: "Health",
+    group: "protocol",
+    subtitle: "Sequencer telemetry, 3-layer insurance & contract upgrades",
   },
 ];
 
@@ -222,6 +238,40 @@ export function NavIcon({
           <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
         </svg>
       );
+    case "capital-flows":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M3 17l6-6 4 4 8-8" />
+          <path d="M14 7h7v7" />
+        </svg>
+      );
+    case "protocol-health":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="2" y="3" width="20" height="7" rx="2" />
+          <rect x="2" y="14" width="20" height="7" rx="2" />
+          <line x1="6" y1="6.5" x2="6.01" y2="6.5" />
+          <line x1="6" y1="17.5" x2="6.01" y2="17.5" />
+          <line x1="10" y1="6.5" x2="18" y2="6.5" />
+          <line x1="10" y1="17.5" x2="18" y2="17.5" />
+        </svg>
+      );
   }
 }
 
@@ -259,6 +309,7 @@ export default function TerminalSidebar({
 
   const marketItems = NAV_ITEMS.filter((i) => i.group === "markets");
   const intelItems = NAV_ITEMS.filter((i) => i.group === "intelligence");
+  const protocolItems = NAV_ITEMS.filter((i) => i.group === "protocol");
 
   const renderSidebarContent = (isDrawer = false) => (
     <div className="flex flex-col h-full bg-[#070810] border-r border-[#1A1D2B] select-none">
@@ -420,6 +471,46 @@ export default function TerminalSidebar({
             })}
           </div>
         </div>
+
+        {/* Group 3: Protocol & Macro */}
+        <div>
+          <div className="px-2.5 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-[#565A6E]">
+            Protocol &amp; Macro
+          </div>
+          <div className="space-y-1">
+            {protocolItems.map((item) => {
+              const active = mainView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectView(item.id);
+                    if (isDrawer) onCloseMobile();
+                  }}
+                  className={`relative w-full flex items-center px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer group ${
+                    active
+                      ? "bg-[#151828] text-white border border-[#2A304C]"
+                      : "text-[#8B8D9C] hover:text-white hover:bg-[#0E101C] border border-transparent"
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#F4F4F7]" />
+                  )}
+                  <NavIcon
+                    id={item.id}
+                    className={`w-4 h-4 shrink-0 ${
+                      active
+                        ? "text-white"
+                        : "text-[#676A7C] group-hover:text-[#DFE0E7]"
+                    }`}
+                  />
+                  <span className="ml-2.5 truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </nav>
 
       {/* Bottom Terminal CTA & Status */}
@@ -510,7 +601,9 @@ export default function TerminalSidebar({
             className={`flex flex-col items-center justify-center py-1 rounded-lg transition cursor-pointer ${
               mainView === "liquidations" ||
               mainView === "execution" ||
-              mainView === "whales"
+              mainView === "whales" ||
+              mainView === "capital-flows" ||
+              mainView === "protocol-health"
                 ? "text-white bg-[#151828]"
                 : "text-[#6E7286] hover:text-[#DFE0E7]"
             }`}

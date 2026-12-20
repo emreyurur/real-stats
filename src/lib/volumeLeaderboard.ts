@@ -32,6 +32,17 @@ export interface VolumeLeaderboardData {
   entries: TraderVolumeEntry[];
 }
 
+export interface PositionTurnoverSummary {
+  totalVolume: number;
+  closedTurnover: number;
+  liveTurnover: number;
+  totalFees: number;
+  positionsCount: number;
+  estimatedTotalPositions: number;
+  isEstimated: boolean;
+  activeDays: Set<string>;
+}
+
 const cachedByNetwork: Record<RealNetwork, VolumeLeaderboardData | null> = {
   mainnet: null,
   testnet: null,
@@ -44,19 +55,153 @@ const inflightByNetwork: Record<
   testnet: null,
 };
 
-const CACHE_TTL_MS = 90_000;
+const CACHE_TTL_MS = 120_000;
 
 async function fetchJson<T = any>(url: string): Promise<T | null> {
   try {
     const res = await fetch(url, {
       headers: { Accept: "application/json" },
       cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
     return null;
   }
+}
+
+/**
+ * Computes full-history USD traded turnover for accounts exceeding the 1,000-fill single-page limit.
+ * Sums `traded_turnover` across paginated `/positions/historic` + `/positions/live`.
+ * For ultra-HFT micro-bots exceeding `maxPages * 1000` positions, scales per-market average turnover
+ * by the exact sequential on-chain position counter `(maxIndex + 1)`.
+ */
+export async function fetchFullPositionTurnover(
+  baseUrl: string,
+  accountId: string,
+  maxPages = 6
+): Promise<PositionTurnoverSummary> {
+  const encId = encodeURIComponent(accountId);
+  const livePromise = fetchJson<{ data?: any[] }>(
+    `${baseUrl}/positions/live?f[account_ids]=${encId}&p[s]=1000`
+  );
+
+  const histPositions: any[] = [];
+  let cursor: string | null = null;
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page++) {
+    const url: string = cursor
+      ? `${baseUrl}/positions/historic?f[account_ids]=${encId}&p[s]=1000&p[c]=${encodeURIComponent(cursor)}`
+      : `${baseUrl}/positions/historic?f[account_ids]=${encId}&p[s]=1000`;
+    const res: {
+      data?: any[];
+      pagination?: { next_cursor?: string | null };
+    } | null = await fetchJson(url);
+    const batch = Array.isArray(res) ? res : res?.data || [];
+    histPositions.push(...batch);
+
+    const next: string | null = res?.pagination?.next_cursor || null;
+    if (!next || batch.length === 0) {
+      cursor = null;
+      break;
+    }
+    cursor = String(next);
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
+  }
+
+  const liveRes = await livePromise;
+  const livePositions = Array.isArray(liveRes) ? liveRes : liveRes?.data || [];
+
+  let exactHistTurnover = 0;
+  let liveTurnover = 0;
+  let exactFees = 0;
+  const activeDays = new Set<string>();
+
+  const perMarket = new Map<
+    string,
+    { maxIndex: number; count: number; turnoverSum: number; feeSum: number }
+  >();
+
+  for (const p of histPositions) {
+    const turn = parseFloat(p.traded_turnover || "0") || 0;
+    const fee = Math.abs(
+      parseFloat(p.realised_pnl_attribution?.trade_fee || "0") || 0
+    );
+    exactHistTurnover += turn;
+    exactFees += fee;
+
+    const mId = String(p.market_id || "unknown");
+    const idx = Number(p.index);
+    const bucket = perMarket.get(mId) || {
+      maxIndex: -1,
+      count: 0,
+      turnoverSum: 0,
+      feeSum: 0,
+    };
+    bucket.count += 1;
+    bucket.turnoverSum += turn;
+    bucket.feeSum += fee;
+    if (Number.isFinite(idx) && idx > bucket.maxIndex) {
+      bucket.maxIndex = idx;
+    }
+    perMarket.set(mId, bucket);
+
+    const ts = Number(p.updated_at_ms || p.created_at_ms || 0);
+    if (ts > 0) {
+      const d = new Date(ts);
+      if (!isNaN(d.getTime())) activeDays.add(d.toISOString().slice(0, 10));
+    }
+  }
+
+  for (const p of livePositions) {
+    const turn = parseFloat(p.traded_turnover || "0") || 0;
+    const fee = Math.abs(
+      parseFloat(p.realised_pnl_attribution?.trade_fee || "0") || 0
+    );
+    liveTurnover += turn;
+    exactFees += fee;
+
+    const ts = Number(p.updated_at_ms || p.created_at_ms || 0);
+    if (ts > 0) {
+      const d = new Date(ts);
+      if (!isNaN(d.getTime())) activeDays.add(d.toISOString().slice(0, 10));
+    }
+  }
+
+  let closedTurnover = exactHistTurnover;
+  let totalFees = exactFees;
+  let estimatedTotalPositions = histPositions.length;
+
+  if (truncated && perMarket.size > 0) {
+    let estClosed = 0;
+    let estFees = 0;
+    let estCount = 0;
+    for (const bucket of perMarket.values()) {
+      const totalForMarket = Math.max(bucket.count, bucket.maxIndex + 1);
+      const scale = bucket.count > 0 ? totalForMarket / bucket.count : 1;
+      estClosed += bucket.turnoverSum * scale;
+      estFees += bucket.feeSum * scale;
+      estCount += totalForMarket;
+    }
+    closedTurnover = Math.max(exactHistTurnover, estClosed);
+    totalFees = Math.max(exactFees, estFees);
+    estimatedTotalPositions = Math.max(histPositions.length, estCount);
+  }
+
+  return {
+    totalVolume: closedTurnover + liveTurnover,
+    closedTurnover,
+    liveTurnover,
+    totalFees,
+    positionsCount: histPositions.length + livePositions.length,
+    estimatedTotalPositions: estimatedTotalPositions + livePositions.length,
+    isEstimated: truncated,
+    activeDays,
+  };
 }
 
 async function buildVolumeLeaderboard(
@@ -111,23 +256,32 @@ async function buildVolumeLeaderboard(
       .slice(0, 260);
   }
 
-  const rawEntries: Omit<
+  type RawLeaderboardEntry = Omit<
     TraderVolumeEntry,
     "rank" | "volumeSharePct" | "percentile"
-  >[] = [];
+  > & {
+    needsFullPositionScan: boolean;
+    uniqueDays: Set<string>;
+  };
 
-  // Fetch fills for active accounts in concurrent batches of 35
+  const rawEntries: RawLeaderboardEntry[] = [];
+
+  // Pass 1: Fetch latest 1,000 fills per active account in concurrent batches of 35
   const batchSize = 35;
   for (let i = 0; i < candidateAccounts.length; i += batchSize) {
     const batch = candidateAccounts.slice(i, i + batchSize);
     const batchResults = await Promise.all(
       batch.map(async (acc) => {
-        const fillsRes = await fetchJson<{ data?: any[] }>(
-          `${baseUrl}/accounts/${encodeURIComponent(acc.id)}/fills?p[s]=1000`
-        );
+        const fillsRes = await fetchJson<{
+          data?: any[];
+          pagination?: { next_cursor?: string | null };
+        }>(`${baseUrl}/accounts/${encodeURIComponent(acc.id)}/fills?p[s]=1000`);
         const fills = Array.isArray(fillsRes)
           ? fillsRes
           : fillsRes?.data || [];
+        const hasMoreFills = Boolean(
+          fillsRes?.pagination?.next_cursor || fills.length >= 1000
+        );
 
         let totalVolume = 0;
         let makerVolume = 0;
@@ -182,6 +336,8 @@ async function buildVolumeLeaderboard(
           unrealisedPnl,
           totalPnl: realisedPnl + unrealisedPnl,
           activeDays: uniqueDays.size,
+          needsFullPositionScan: hasMoreFills,
+          uniqueDays,
         };
       })
     );
@@ -191,6 +347,35 @@ async function buildVolumeLeaderboard(
         rawEntries.push(item);
       }
     }
+  }
+
+  // Pass 2: For accounts that hit the 1,000-fill page cap, compute full-history volume from positions/historic + live
+  const cappedEntries = rawEntries.filter((e) => e.needsFullPositionScan);
+  const posBatchSize = 12;
+  for (let i = 0; i < cappedEntries.length; i += posBatchSize) {
+    const batch = cappedEntries.slice(i, i + posBatchSize);
+    await Promise.all(
+      batch.map(async (entry) => {
+        const posSummary = await fetchFullPositionTurnover(
+          baseUrl,
+          entry.accountId,
+          6
+        );
+        if (posSummary.totalVolume > entry.totalVolume) {
+          const ratio = entry.makerRatio / 100;
+          entry.totalVolume = posSummary.totalVolume;
+          entry.makerVolume = posSummary.totalVolume * ratio;
+          entry.takerVolume = posSummary.totalVolume * (1 - ratio);
+        }
+        if (posSummary.totalFees > entry.totalFees) {
+          entry.totalFees = posSummary.totalFees;
+        }
+        for (const day of posSummary.activeDays) {
+          entry.uniqueDays.add(day);
+        }
+        entry.activeDays = entry.uniqueDays.size;
+      })
+    );
   }
 
   rawEntries.sort((a, b) => b.totalVolume - a.totalVolume);
@@ -211,7 +396,19 @@ async function buildVolumeLeaderboard(
       totalTraders > 0 ? (rank / totalTraders) * 100 : 100;
 
     return {
-      ...e,
+      accountId: e.accountId,
+      address: e.address,
+      totalVolume: e.totalVolume,
+      makerVolume: e.makerVolume,
+      takerVolume: e.takerVolume,
+      makerRatio: e.makerRatio,
+      fillsCount: e.fillsCount,
+      totalFees: e.totalFees,
+      equity: e.equity,
+      realisedPnl: e.realisedPnl,
+      unrealisedPnl: e.unrealisedPnl,
+      totalPnl: e.totalPnl,
+      activeDays: e.activeDays,
       rank,
       volumeSharePct,
       percentile,

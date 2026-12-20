@@ -9,6 +9,8 @@ import WhaleTapeView from "@/components/WhaleTapeView";
 import SmartMoneyView from "@/components/SmartMoneyView";
 import OrderbookXRayView from "@/components/OrderbookXRayView";
 import FundingArbView from "@/components/FundingArbView";
+import ProtocolHealthView from "@/components/ProtocolHealthView";
+import CapitalFlowsView from "@/components/CapitalFlowsView";
 import FollowingAlertsDrawer from "@/components/FollowingAlertsDrawer";
 import PortfolioTradingJournal, {
   PortfolioJournalData,
@@ -1287,6 +1289,24 @@ export default function RealStatsPage() {
 
         {/* Main Content */}
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-6 space-y-6 min-w-0">
+          {/* ==================== VIEW -7: PROTOCOL HEALTH & 3-LAYER INSURANCE ==================== */}
+          {mainView === "protocol-health" && (
+            <ProtocolHealthView
+              network={network}
+              onSelectWallet={inspectAccount}
+            />
+          )}
+
+          {/* ==================== VIEW -6: CAPITAL FLOWS, TVL & USER GROWTH ==================== */}
+          {mainView === "capital-flows" && (
+            <CapitalFlowsView
+              network={network}
+              onSelectWallet={inspectAccount}
+              isFollowed={isFollowingTrader}
+              onToggleFollow={handleToggleFollow}
+            />
+          )}
+
           {/* ==================== VIEW -5: 8-VENUE FUNDING RATE & CARRY ARBITRAGE ==================== */}
           {mainView === "funding-arb" && (
             <FundingArbView network={network} />

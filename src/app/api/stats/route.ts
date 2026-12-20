@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { KNOWN_MARKETS } from "@/lib/tokens";
-import { getGlobalVolumeLeaderboard } from "@/lib/volumeLeaderboard";
+import {
+  getGlobalVolumeLeaderboard,
+  fetchFullPositionTurnover,
+} from "@/lib/volumeLeaderboard";
 import { parseNetwork, getNetworkConfig } from "@/lib/network";
 
 async function fetchJson<T = any>(url: string): Promise<T | null> {
@@ -611,10 +614,10 @@ export async function GET(request: NextRequest) {
     (sum, d) => sum + (parseFloat(d.amount || "0") || 0),
     0
   );
-  const totalWithdrawals = withdrawals.reduce(
-    (sum, w) => sum + (parseFloat(w.amount || "0") || 0),
-    0
-  );
+  const totalWithdrawals = withdrawals.reduce((sum, w) => {
+    if (w.status && w.status !== "Completed") return sum;
+    return sum + (parseFloat(w.amount_withdrawn || w.amount || "0") || 0);
+  }, 0);
   const netDeposits = totalDeposits - totalWithdrawals;
 
   const netFunding = fundingPayments.reduce(
@@ -622,10 +625,50 @@ export async function GET(request: NextRequest) {
     0
   );
 
-  const closedTurnover = historicPositions.reduce(
+  // If account exceeded the 1,000-fill single-page cap, reconcile full-history volume & fees from positions
+  const userRankEntryPreview = volumeLeaderboard.entries.find(
+    (e) =>
+      e.accountId.toLowerCase() === accountId.toLowerCase() ||
+      (account.address &&
+        e.address.toLowerCase() === String(account.address).toLowerCase())
+  );
+  const fillsTruncated = Boolean(
+    (fillsRes as any)?.pagination?.next_cursor || fills.length >= 1000
+  );
+
+  let closedTurnover = historicPositions.reduce(
     (sum, p) => sum + (parseFloat(p.traded_turnover || "0") || 0),
     0
   );
+  const liveTurnover = livePositions.reduce(
+    (sum, p) => sum + (parseFloat(p.traded_turnover || "0") || 0),
+    0
+  );
+
+  if (fillsTruncated) {
+    const histTruncated = Boolean(
+      (histPosRes as any)?.pagination?.next_cursor || historicPositions.length >= 1000
+    );
+    let reconciledVol = closedTurnover + liveTurnover;
+    if (userRankEntryPreview && userRankEntryPreview.totalVolume > reconciledVol) {
+      reconciledVol = userRankEntryPreview.totalVolume;
+    } else if (histTruncated) {
+      const fullPos = await fetchFullPositionTurnover(baseUrl, accountId, 6);
+      reconciledVol = Math.max(reconciledVol, fullPos.totalVolume);
+      closedTurnover = Math.max(closedTurnover, fullPos.closedTurnover);
+      totalFees = Math.max(totalFees, fullPos.totalFees);
+      for (const day of fullPos.activeDays) uniqueDays.add(day);
+    }
+    if (reconciledVol > totalVolume) {
+      const observedMakerRatio = totalVolume > 0 ? makerVolume / totalVolume : 0;
+      totalVolume = reconciledVol;
+      makerVolume = totalVolume * observedMakerRatio;
+      takerVolume = totalVolume * (1 - observedMakerRatio);
+    }
+    if (userRankEntryPreview && userRankEntryPreview.totalFees > totalFees) {
+      totalFees = userRankEntryPreview.totalFees;
+    }
+  }
   const winningPositions = historicPositions.filter(
     (p) => (parseFloat(p.realised_pnl || "0") || 0) > 0
   ).length;
