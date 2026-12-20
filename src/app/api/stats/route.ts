@@ -6,6 +6,8 @@ import {
 } from "@/lib/volumeLeaderboard";
 import { parseNetwork, getNetworkConfig } from "@/lib/network";
 
+export const maxDuration = 60;
+
 async function fetchJson<T = any>(url: string): Promise<T | null> {
   try {
     const res = await fetch(url, {

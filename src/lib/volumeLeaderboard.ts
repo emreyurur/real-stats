@@ -90,6 +90,7 @@ export async function fetchFullPositionTurnover(
   const histPositions: any[] = [];
   let cursor: string | null = null;
   let truncated = false;
+  const maxIndexByMarketPreview = new Map<string, number>();
 
   for (let page = 0; page < maxPages; page++) {
     const url: string = cursor
@@ -102,12 +103,34 @@ export async function fetchFullPositionTurnover(
     const batch = Array.isArray(res) ? res : res?.data || [];
     histPositions.push(...batch);
 
+    for (const p of batch) {
+      const mId = String(p.market_id || "unknown");
+      const idx = Number(p.index);
+      if (Number.isFinite(idx)) {
+        const prev = maxIndexByMarketPreview.get(mId) ?? -1;
+        if (idx > prev) maxIndexByMarketPreview.set(mId, idx);
+      }
+    }
+
     const next: string | null = res?.pagination?.next_cursor || null;
     if (!next || batch.length === 0) {
       cursor = null;
       break;
     }
     cursor = String(next);
+
+    // If page 1 already proves this is an ultra-HFT bot with >10,000 positions, skip wasted sequential pages and scale directly from the 1,000-position sample
+    if (page === 0) {
+      let estTotal = 0;
+      for (const maxIdx of maxIndexByMarketPreview.values()) {
+        estTotal += maxIdx + 1;
+      }
+      if (estTotal > maxPages * 1000) {
+        truncated = true;
+        break;
+      }
+    }
+
     if (page === maxPages - 1) {
       truncated = true;
     }
@@ -266,8 +289,8 @@ async function buildVolumeLeaderboard(
 
   const rawEntries: RawLeaderboardEntry[] = [];
 
-  // Pass 1: Fetch latest 1,000 fills per active account in concurrent batches of 35
-  const batchSize = 35;
+  // Pass 1: Fetch latest 1,000 fills per active account in concurrent batches of 60
+  const batchSize = 60;
   for (let i = 0; i < candidateAccounts.length; i += batchSize) {
     const batch = candidateAccounts.slice(i, i + batchSize);
     const batchResults = await Promise.all(
@@ -351,7 +374,7 @@ async function buildVolumeLeaderboard(
 
   // Pass 2: For accounts that hit the 1,000-fill page cap, compute full-history volume from positions/historic + live
   const cappedEntries = rawEntries.filter((e) => e.needsFullPositionScan);
-  const posBatchSize = 12;
+  const posBatchSize = 24;
   for (let i = 0; i < cappedEntries.length; i += posBatchSize) {
     const batch = cappedEntries.slice(i, i + posBatchSize);
     await Promise.all(
