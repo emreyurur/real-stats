@@ -55,20 +55,87 @@ const inflightByNetwork: Record<
   testnet: null,
 };
 
-const CACHE_TTL_MS = 120_000;
+const CACHE_TTL_MS = 180_000;
 
-async function fetchJson<T = any>(url: string): Promise<T | null> {
-  try {
-    const res = await fetch(url, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchJson<T = any>(
+  url: string,
+  timeoutMs = 12_000,
+  maxAttempts = 3
+): Promise<T | null> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      if (res.status === 429 || res.status >= 500) {
+        const retryAfter = Number(res.headers.get("retry-after") || "0");
+        const delayMs =
+          retryAfter > 0
+            ? Math.min(3000, retryAfter * 1000)
+            : 350 * (attempt + 1) + Math.floor(Math.random() * 150);
+        await sleep(delayMs);
+        continue;
+      }
+      return null;
+    } catch {
+      if (attempt < maxAttempts - 1) {
+        await sleep(300 * (attempt + 1) + Math.floor(Math.random() * 150));
+      }
+    }
   }
+  return null;
+}
+
+async function runPool<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+
+  const runners = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= items.length) break;
+        results[idx] = await worker(items[idx], idx);
+      }
+    }
+  );
+
+  await Promise.all(runners);
+  return results;
+}
+
+async function fetchAllAccounts(baseUrl: string, maxPages = 2): Promise<any[]> {
+  const all: any[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const url: string = cursor
+      ? `${baseUrl}/accounts?p[s]=1000&p[c]=${encodeURIComponent(cursor)}`
+      : `${baseUrl}/accounts?p[s]=1000`;
+    const res: {
+      data?: any[];
+      pagination?: { next_cursor?: string | null };
+    } | null = await fetchJson(url, 22_000, 3);
+    const batch = Array.isArray(res) ? res : res?.data || [];
+    all.push(...batch);
+    const next: string | null = res?.pagination?.next_cursor || null;
+    if (!next || batch.length === 0) break;
+    cursor = String(next);
+  }
+  return all;
 }
 
 /**
@@ -84,7 +151,9 @@ export async function fetchFullPositionTurnover(
 ): Promise<PositionTurnoverSummary> {
   const encId = encodeURIComponent(accountId);
   const livePromise = fetchJson<{ data?: any[] }>(
-    `${baseUrl}/positions/live?f[account_ids]=${encId}&p[s]=1000`
+    `${baseUrl}/positions/live?f[account_ids]=${encId}&p[s]=1000`,
+    12_000,
+    3
   );
 
   const histPositions: any[] = [];
@@ -99,7 +168,7 @@ export async function fetchFullPositionTurnover(
     const res: {
       data?: any[];
       pagination?: { next_cursor?: string | null };
-    } | null = await fetchJson(url);
+    } | null = await fetchJson(url, 14_000, 3);
     const batch = Array.isArray(res) ? res : res?.data || [];
     histPositions.push(...batch);
 
@@ -119,7 +188,7 @@ export async function fetchFullPositionTurnover(
     }
     cursor = String(next);
 
-    // If page 1 already proves this is an ultra-HFT bot with >10,000 positions, skip wasted sequential pages and scale directly from the 1,000-position sample
+    // If page 1 already proves this is an ultra-HFT bot with >6,000 positions, skip wasted sequential pages and scale directly from the 1,000-position sample
     if (page === 0) {
       let estTotal = 0;
       for (const maxIdx of maxIndexByMarketPreview.values()) {
@@ -231,13 +300,25 @@ async function buildVolumeLeaderboard(
   network: RealNetwork
 ): Promise<VolumeLeaderboardData> {
   const baseUrl = getNetworkConfig(network).apiBase;
+  const previousGood = cachedByNetwork[network];
 
-  const [accsRes, marketsRes] = await Promise.all([
-    fetchJson<{ data?: any[] }>(`${baseUrl}/accounts?p[s]=1000`),
-    fetchJson<{ data?: any[] }>(`${baseUrl}/markets?p[s]=100`),
+  const [allAccounts, marketsRes] = await Promise.all([
+    fetchAllAccounts(baseUrl, 2),
+    fetchJson<{ data?: any[] }>(`${baseUrl}/markets?p[s]=100`, 15_000, 3),
   ]);
 
-  const allAccounts = Array.isArray(accsRes) ? accsRes : accsRes?.data || [];
+  if (allAccounts.length === 0) {
+    if (previousGood && previousGood.entries.length > 0) {
+      return previousGood;
+    }
+    return {
+      updatedAtMs: 0,
+      totalTraders: 0,
+      totalExchangeUserVolume: 0,
+      entries: [],
+    };
+  }
+
   const allMarkets = Array.isArray(marketsRes)
     ? marketsRes
     : marketsRes?.data || [];
@@ -254,7 +335,7 @@ async function buildVolumeLeaderboard(
     }
   }
 
-  // Filter to active organic user accounts, prioritizing highest activity if network has >260 active accounts
+  // Filter to active organic user accounts (allow up to 600 accounts so every active Mainnet trader is ranked)
   let candidateAccounts = allAccounts.filter((a) => {
     if (!a?.id || systemIds.has(String(a.id).toLowerCase())) return false;
     const eq = parseFloat(a.equity || "0") || 0;
@@ -263,7 +344,7 @@ async function buildVolumeLeaderboard(
     return eq > 0 || rPnl !== 0 || uPnl !== 0;
   });
 
-  if (candidateAccounts.length > 260) {
+  if (candidateAccounts.length > 600) {
     candidateAccounts = candidateAccounts
       .sort((a, b) => {
         const scoreA =
@@ -276,7 +357,7 @@ async function buildVolumeLeaderboard(
           (parseFloat(b.equity || "0") || 0);
         return scoreB - scoreA;
       })
-      .slice(0, 260);
+      .slice(0, 600);
   }
 
   type RawLeaderboardEntry = Omit<
@@ -285,121 +366,124 @@ async function buildVolumeLeaderboard(
   > & {
     needsFullPositionScan: boolean;
     uniqueDays: Set<string>;
+    fetchFailed: boolean;
   };
 
-  const rawEntries: RawLeaderboardEntry[] = [];
+  // Pass 1: Rate-limit-safe concurrency pool (24 workers with automatic 429/5xx retry)
+  const pass1Results = await runPool(
+    candidateAccounts,
+    24,
+    async (acc): Promise<RawLeaderboardEntry> => {
+      const fillsRes = await fetchJson<{
+        data?: any[];
+        pagination?: { next_cursor?: string | null };
+      }>(
+        `${baseUrl}/accounts/${encodeURIComponent(acc.id)}/fills?p[s]=1000`,
+        12_000,
+        3
+      );
+      const fetchFailed = fillsRes === null;
+      const fills = Array.isArray(fillsRes) ? fillsRes : fillsRes?.data || [];
+      const hasMoreFills = Boolean(
+        fillsRes?.pagination?.next_cursor || fills.length >= 1000
+      );
 
-  // Pass 1: Fetch latest 1,000 fills per active account in concurrent batches of 60
-  const batchSize = 60;
-  for (let i = 0; i < candidateAccounts.length; i += batchSize) {
-    const batch = candidateAccounts.slice(i, i + batchSize);
-    const batchResults = await Promise.all(
-      batch.map(async (acc) => {
-        const fillsRes = await fetchJson<{
-          data?: any[];
-          pagination?: { next_cursor?: string | null };
-        }>(`${baseUrl}/accounts/${encodeURIComponent(acc.id)}/fills?p[s]=1000`);
-        const fills = Array.isArray(fillsRes)
-          ? fillsRes
-          : fillsRes?.data || [];
-        const hasMoreFills = Boolean(
-          fillsRes?.pagination?.next_cursor || fills.length >= 1000
+      let totalVolume = 0;
+      let makerVolume = 0;
+      let takerVolume = 0;
+      let totalFees = 0;
+      const uniqueDays = new Set<string>();
+
+      for (const f of fills) {
+        const filledVal = parseFloat(f.filled_value || "0");
+        const price = parseFloat(f.price || "0");
+        const qty = parseFloat(f.volume || f.quantity || f.size || "0");
+        const vol =
+          !isNaN(filledVal) && filledVal > 0 ? filledVal : price * qty;
+        const fee = Math.abs(
+          parseFloat(f.realised_pnl_attribution?.trade_fee || "0") || 0
         );
+        const isMaker =
+          typeof f.is_taker === "boolean"
+            ? !f.is_taker
+            : f.order_type === "Limit";
 
-        let totalVolume = 0;
-        let makerVolume = 0;
-        let takerVolume = 0;
-        let totalFees = 0;
-        const uniqueDays = new Set<string>();
+        if (vol > 0) {
+          totalVolume += vol;
+          if (isMaker) makerVolume += vol;
+          else takerVolume += vol;
+        }
+        totalFees += fee;
 
-        for (const f of fills) {
-          const filledVal = parseFloat(f.filled_value || "0");
-          const price = parseFloat(f.price || "0");
-          const qty = parseFloat(f.volume || f.quantity || f.size || "0");
-          const vol =
-            !isNaN(filledVal) && filledVal > 0 ? filledVal : price * qty;
-          const fee = Math.abs(
-            parseFloat(f.realised_pnl_attribution?.trade_fee || "0") || 0
-          );
-          const isMaker =
-            typeof f.is_taker === "boolean"
-              ? !f.is_taker
-              : f.order_type === "Limit";
-
-          if (vol > 0) {
-            totalVolume += vol;
-            if (isMaker) makerVolume += vol;
-            else takerVolume += vol;
-          }
-          totalFees += fee;
-
-          if (f.created_at_ms) {
-            const d = new Date(Number(f.created_at_ms));
-            if (!isNaN(d.getTime())) {
-              uniqueDays.add(d.toISOString().slice(0, 10));
-            }
+        if (f.created_at_ms) {
+          const d = new Date(Number(f.created_at_ms));
+          if (!isNaN(d.getTime())) {
+            uniqueDays.add(d.toISOString().slice(0, 10));
           }
         }
-
-        const equity = parseFloat(acc.equity || "0") || 0;
-        const realisedPnl = parseFloat(acc.realised_pnl || "0") || 0;
-        const unrealisedPnl = parseFloat(acc.unrealised_pnl || "0") || 0;
-
-        return {
-          accountId: acc.id,
-          address: acc.address || "",
-          totalVolume,
-          makerVolume,
-          takerVolume,
-          makerRatio: totalVolume > 0 ? (makerVolume / totalVolume) * 100 : 0,
-          fillsCount: fills.length,
-          totalFees,
-          equity,
-          realisedPnl,
-          unrealisedPnl,
-          totalPnl: realisedPnl + unrealisedPnl,
-          activeDays: uniqueDays.size,
-          needsFullPositionScan: hasMoreFills,
-          uniqueDays,
-        };
-      })
-    );
-
-    for (const item of batchResults) {
-      if (item.totalVolume > 0 || item.equity > 0) {
-        rawEntries.push(item);
       }
+
+      const equity = parseFloat(acc.equity || "0") || 0;
+      const realisedPnl = parseFloat(acc.realised_pnl || "0") || 0;
+      const unrealisedPnl = parseFloat(acc.unrealised_pnl || "0") || 0;
+
+      return {
+        accountId: acc.id,
+        address: acc.address || "",
+        totalVolume,
+        makerVolume,
+        takerVolume,
+        makerRatio: totalVolume > 0 ? (makerVolume / totalVolume) * 100 : 0,
+        fillsCount: fills.length,
+        totalFees,
+        equity,
+        realisedPnl,
+        unrealisedPnl,
+        totalPnl: realisedPnl + unrealisedPnl,
+        activeDays: uniqueDays.size,
+        needsFullPositionScan: hasMoreFills,
+        uniqueDays,
+        fetchFailed,
+      };
     }
+  );
+
+  const failedCount = pass1Results.filter((r) => r.fetchFailed).length;
+  if (
+    candidateAccounts.length > 0 &&
+    failedCount > candidateAccounts.length * 0.25 &&
+    previousGood &&
+    previousGood.entries.length > 0
+  ) {
+    return previousGood;
   }
+
+  const rawEntries = pass1Results.filter(
+    (item) => item.totalVolume > 0 || item.equity > 0
+  );
 
   // Pass 2: For accounts that hit the 1,000-fill page cap, compute full-history volume from positions/historic + live
   const cappedEntries = rawEntries.filter((e) => e.needsFullPositionScan);
-  const posBatchSize = 24;
-  for (let i = 0; i < cappedEntries.length; i += posBatchSize) {
-    const batch = cappedEntries.slice(i, i + posBatchSize);
-    await Promise.all(
-      batch.map(async (entry) => {
-        const posSummary = await fetchFullPositionTurnover(
-          baseUrl,
-          entry.accountId,
-          6
-        );
-        if (posSummary.totalVolume > entry.totalVolume) {
-          const ratio = entry.makerRatio / 100;
-          entry.totalVolume = posSummary.totalVolume;
-          entry.makerVolume = posSummary.totalVolume * ratio;
-          entry.takerVolume = posSummary.totalVolume * (1 - ratio);
-        }
-        if (posSummary.totalFees > entry.totalFees) {
-          entry.totalFees = posSummary.totalFees;
-        }
-        for (const day of posSummary.activeDays) {
-          entry.uniqueDays.add(day);
-        }
-        entry.activeDays = entry.uniqueDays.size;
-      })
+  await runPool(cappedEntries, 12, async (entry) => {
+    const posSummary = await fetchFullPositionTurnover(
+      baseUrl,
+      entry.accountId,
+      6
     );
-  }
+    if (posSummary.totalVolume > entry.totalVolume) {
+      const ratio = entry.makerRatio / 100;
+      entry.totalVolume = posSummary.totalVolume;
+      entry.makerVolume = posSummary.totalVolume * ratio;
+      entry.takerVolume = posSummary.totalVolume * (1 - ratio);
+    }
+    if (posSummary.totalFees > entry.totalFees) {
+      entry.totalFees = posSummary.totalFees;
+    }
+    for (const day of posSummary.activeDays) {
+      entry.uniqueDays.add(day);
+    }
+    entry.activeDays = entry.uniqueDays.size;
+  });
 
   rawEntries.sort((a, b) => b.totalVolume - a.totalVolume);
 
@@ -445,8 +529,13 @@ async function buildVolumeLeaderboard(
     entries,
   };
 
-  cachedByNetwork[network] = data;
-  return data;
+  // Never poison in-memory cache with an empty result
+  if (entries.length > 0) {
+    cachedByNetwork[network] = data;
+    return data;
+  }
+
+  return previousGood && previousGood.entries.length > 0 ? previousGood : data;
 }
 
 export async function getGlobalVolumeLeaderboard(
@@ -454,10 +543,14 @@ export async function getGlobalVolumeLeaderboard(
 ): Promise<VolumeLeaderboardData> {
   const now = Date.now();
   const cached = cachedByNetwork[network];
-  if (cached && now - cached.updatedAtMs < CACHE_TTL_MS) {
+  if (
+    cached &&
+    cached.entries.length > 0 &&
+    now - cached.updatedAtMs < CACHE_TTL_MS
+  ) {
     return cached;
   }
-  if (cached && !inflightByNetwork[network]) {
+  if (cached && cached.entries.length > 0 && !inflightByNetwork[network]) {
     inflightByNetwork[network] = buildVolumeLeaderboard(network).finally(() => {
       inflightByNetwork[network] = null;
     });

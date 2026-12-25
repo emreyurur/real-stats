@@ -374,6 +374,7 @@ export async function GET(request: NextRequest) {
   };
 
   if (!query) {
+    const hasLeaderboard = volumeLeaderboard.entries.length > 0;
     return NextResponse.json(
       {
         found: false,
@@ -383,7 +384,9 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": "public, max-age=0, s-maxage=30, stale-while-revalidate=60",
+          "Cache-Control": hasLeaderboard
+            ? "public, max-age=0, s-maxage=30, stale-while-revalidate=60"
+            : "no-store",
         },
       }
     );

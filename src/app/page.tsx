@@ -1818,7 +1818,9 @@ export default function RealStatsPage() {
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-4 mono text-[#DFE0E7]">
-                                  {e.fillsCount}
+                                  {e.fillsCount >= 1000
+                                    ? "1,000+"
+                                    : e.fillsCount.toLocaleString("en-US")}
                                 </td>
                                 <td className="py-2.5 px-4 mono text-[#DFE0E7]">
                                   {formatUSD(e.equity)}
@@ -3527,7 +3529,9 @@ export default function RealStatsPage() {
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-4 mono text-[#DFE0E7]">
-                                  {e.fillsCount}
+                                  {e.fillsCount >= 1000
+                                    ? "1,000+"
+                                    : e.fillsCount.toLocaleString("en-US")}
                                 </td>
                                 <td className="py-2.5 px-4 mono text-[#DFE0E7]">
                                   {formatUSD(e.equity)}
